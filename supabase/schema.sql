@@ -1,0 +1,1679 @@
+-- ============================================================================
+-- LinkStory — LinkedIn PuzzleGames History
+-- Schema PostgreSQL completo per Supabase (Piano Gratuito)
+-- Include:
+--   - Privacy totale sui gruppi (nemmeno l'Admin di sistema vede i gruppi)
+--   - Ruolo Amministratore del gruppo (creatore) con aggiunta/rimozione membri
+--   - Richiesta via chat e approvazione temporanea (15 min) per modifica punteggi
+--   - Row Level Security (RLS), funzioni RPC sicure con RBAC, Realtime e seed
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ----------------------------------------------------------------------------
+-- 1. TABELLE
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+  ON public.users (LOWER(username));
+
+CREATE TABLE IF NOT EXISTS public.user_credentials (
+  user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+  password_hash TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.user_sessions (
+  token TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON public.user_sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS public.games (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  points_per_win INTEGER NOT NULL DEFAULT 1 CHECK (points_per_win >= 1 AND points_per_win <= 100),
+  icon_url TEXT NOT NULL DEFAULT '/favicon.svg',
+  accent_color TEXT NOT NULL DEFAULT '#9CBCF8',
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_games_name_lower
+  ON public.games (LOWER(name));
+
+CREATE TABLE IF NOT EXISTS public.groups (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  created_by UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.group_members (
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON public.group_members (user_id);
+
+-- Inviti pendenti ai gruppi (nessuna aggiunta diretta senza accettazione dell'invitato)
+CREATE TABLE IF NOT EXISTS public.group_invitations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  invited_by_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  invitee_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_invitations_invitee
+  ON public.group_invitations (invitee_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_group_invitations_group
+  ON public.group_invitations (group_id, status);
+
+-- Permessi temporanei concessi dall'Amministratore del gruppo per aggiornare i punteggi
+CREATE TABLE IF NOT EXISTS public.group_score_grants (
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  granted_by UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_score_grants_expires
+  ON public.group_score_grants (group_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS public.scores (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  wins INTEGER NOT NULL DEFAULT 0 CHECK (wins >= 0),
+  points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (group_id, game_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_scores_group_id ON public.scores (group_id);
+CREATE INDEX IF NOT EXISTS idx_scores_group_game ON public.scores (group_id, game_id);
+
+CREATE TABLE IF NOT EXISTS public.score_reactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL,
+  target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL CHECK (char_length(emoji) BETWEEN 1 AND 8),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (group_id, game_id, target_user_id, user_id, emoji)
+);
+
+CREATE INDEX IF NOT EXISTS idx_score_reactions_group ON public.score_reactions (group_id);
+
+CREATE TABLE IF NOT EXISTS public.score_comments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL,
+  target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  message TEXT NOT NULL CHECK (char_length(message) BETWEEN 1 AND 400),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_score_comments_group ON public.score_comments (group_id, created_at);
+
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  message TEXT NOT NULL CHECK (char_length(message) BETWEEN 1 AND 1000),
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request')),
+  request_status TEXT CHECK (request_status IN ('pending', 'approved', 'rejected', 'revoked')),
+  approved_until TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Migrazione idempotente colonne chat_messages se tabella già esistente
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text';
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS request_status TEXT;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS approved_until TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON public.chat_messages (group_id, created_at);
+
+-- ----------------------------------------------------------------------------
+-- 2. ROW LEVEL SECURITY (RLS)
+-- ----------------------------------------------------------------------------
+
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.games ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_score_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.scores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.score_reactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.score_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "deny_all_credentials" ON public.user_credentials;
+CREATE POLICY "deny_all_credentials" ON public.user_credentials FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_all_sessions" ON public.user_sessions;
+CREATE POLICY "deny_all_sessions" ON public.user_sessions FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_users" ON public.users;
+CREATE POLICY "deny_direct_users" ON public.users FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_groups" ON public.groups;
+CREATE POLICY "deny_direct_groups" ON public.groups FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_group_members" ON public.group_members;
+CREATE POLICY "deny_direct_group_members" ON public.group_members FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_group_invitations" ON public.group_invitations;
+CREATE POLICY "deny_direct_group_invitations" ON public.group_invitations FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_group_score_grants" ON public.group_score_grants;
+CREATE POLICY "deny_direct_group_score_grants" ON public.group_score_grants FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "realtime_read_games" ON public.games;
+CREATE POLICY "realtime_read_games" ON public.games FOR SELECT USING (TRUE);
+
+-- ----------------------------------------------------------------------------
+-- 3. FUNZIONI HELPER INTERNE
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public._ls_resolve_session(p_token TEXT)
+RETURNS public.users
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user public.users;
+BEGIN
+  IF p_token IS NULL OR trim(p_token) = '' THEN
+    RAISE EXCEPTION 'Sessione non valida o scaduta. Effettua il login.';
+  END IF;
+
+  SELECT u.* INTO v_user
+  FROM public.user_sessions s
+  JOIN public.users u ON u.id = s.user_id
+  WHERE s.token = p_token;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sessione non valida o scaduta. Effettua il login.';
+  END IF;
+
+  RETURN v_user;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_require_group_member(
+  p_actor public.users,
+  p_group_id UUID
+)
+RETURNS public.groups
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_group public.groups;
+BEGIN
+  SELECT * INTO v_group FROM public.groups WHERE id = p_group_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Gruppo non trovato.';
+  END IF;
+
+  -- Privacy assoluta: l'Admin di sistema NON ha accesso ai gruppi
+  IF p_actor.role = 'admin' OR NOT EXISTS (
+    SELECT 1 FROM public.group_members WHERE group_id = p_group_id AND user_id = p_actor.id
+  ) THEN
+    RAISE EXCEPTION 'Non hai accesso a questo gruppo.';
+  END IF;
+
+  RETURN v_group;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_require_score_editor(
+  p_actor public.users,
+  p_group_id UUID
+)
+RETURNS public.groups
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_group public.groups := public._ls_require_group_member(p_actor, p_group_id);
+BEGIN
+  IF v_group.created_by = p_actor.id THEN
+    RETURN v_group;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.group_score_grants
+    WHERE group_id = p_group_id
+      AND user_id = p_actor.id
+      AND expires_at > NOW()
+  ) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo o un membro temporaneamente autorizzato può aggiornare i punteggi.';
+  END IF;
+
+  RETURN v_group;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_validate_username(p_username TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v_clean TEXT := trim(COALESCE(p_username, ''));
+  v_letter_count INTEGER;
+BEGIN
+  IF v_clean = '' THEN
+    RAISE EXCEPTION 'Inserisci uno username.';
+  END IF;
+  IF v_clean ~ '\s' THEN
+    RAISE EXCEPTION 'Lo username non può contenere spazi.';
+  END IF;
+  IF NOT (v_clean ~ '^[A-Za-z]') THEN
+    RAISE EXCEPTION 'Lo username deve iniziare con una lettera (A-Z o a-z).';
+  END IF;
+  SELECT length(regexp_replace(v_clean, '[^A-Za-z]', '', 'g')) INTO v_letter_count;
+  IF v_letter_count < 3 THEN
+    RAISE EXCEPTION 'Lo username deve contenere almeno 3 lettere.';
+  END IF;
+  IF char_length(v_clean) > 40 THEN
+    RAISE EXCEPTION 'Lo username non può superare i 40 caratteri.';
+  END IF;
+  RETURN v_clean;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_sanitize_text(p_text TEXT, p_max_len INTEGER)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v_clean TEXT := trim(COALESCE(p_text, ''));
+BEGIN
+  IF v_clean = '' THEN
+    RAISE EXCEPTION 'Il messaggio non può essere vuoto.';
+  END IF;
+  IF v_clean ~* '^data:(image|audio|video|application)/' THEN
+    RAISE EXCEPTION 'La chat accetta solo messaggi di testo. Allegati, foto, audio e video non sono consentiti.';
+  END IF;
+  v_clean := trim(regexp_replace(v_clean, '<[^>]*>', '', 'g'));
+  IF v_clean = '' THEN
+    RAISE EXCEPTION 'Inserisci del testo valido (HTML non consentito).';
+  END IF;
+  IF char_length(v_clean) > p_max_len THEN
+    RAISE EXCEPTION 'Il messaggio supera il limite consentito di % caratteri.', p_max_len;
+  END IF;
+  RETURN v_clean;
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4. FUNZIONI RPC PUBBLICHE
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.ls_register(
+  p_first_name TEXT,
+  p_last_name TEXT,
+  p_username TEXT,
+  p_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_first TEXT := trim(COALESCE(p_first_name, ''));
+  v_last TEXT := trim(COALESCE(p_last_name, ''));
+  v_username TEXT;
+  v_user public.users;
+  v_token TEXT;
+BEGIN
+  IF v_first = '' THEN RAISE EXCEPTION 'Inserisci il tuo Nome.'; END IF;
+  IF v_last = '' THEN RAISE EXCEPTION 'Inserisci il tuo Cognome.'; END IF;
+  v_username := public._ls_validate_username(p_username);
+
+  IF p_password IS NULL OR char_length(p_password) < 6 THEN
+    RAISE EXCEPTION 'La password deve contenere almeno 6 caratteri.';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.users WHERE LOWER(username) = LOWER(v_username)) THEN
+    RAISE EXCEPTION 'Lo username "%" è già occupato. Scegline un altro.', v_username;
+  END IF;
+
+  INSERT INTO public.users (first_name, last_name, username, role)
+  VALUES (v_first, v_last, v_username, 'user')
+  RETURNING * INTO v_user;
+
+  INSERT INTO public.user_credentials (user_id, password_hash)
+  VALUES (v_user.id, crypt(p_password, gen_salt('bf', 10)));
+
+  v_token := encode(gen_random_bytes(32), 'hex');
+  INSERT INTO public.user_sessions (token, user_id) VALUES (v_token, v_user.id);
+
+  RETURN jsonb_build_object(
+    'token', v_token,
+    'user', jsonb_build_object(
+      'id', v_user.id,
+      'firstName', v_user.first_name,
+      'lastName', v_user.last_name,
+      'username', v_user.username,
+      'role', v_user.role,
+      'createdAt', v_user.created_at
+    )
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_login(
+  p_username TEXT,
+  p_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user public.users;
+  v_hash TEXT;
+  v_token TEXT;
+BEGIN
+  SELECT u.* INTO v_user
+  FROM public.users u
+  WHERE LOWER(u.username) = LOWER(trim(COALESCE(p_username, '')));
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Username o password non corretti.';
+  END IF;
+
+  SELECT c.password_hash INTO v_hash
+  FROM public.user_credentials c
+  WHERE c.user_id = v_user.id;
+
+  IF NOT FOUND OR v_hash <> crypt(COALESCE(p_password, ''), v_hash) THEN
+    RAISE EXCEPTION 'Username o password non corretti.';
+  END IF;
+
+  v_token := encode(gen_random_bytes(32), 'hex');
+  INSERT INTO public.user_sessions (token, user_id) VALUES (v_token, v_user.id);
+
+  RETURN jsonb_build_object(
+    'token', v_token,
+    'user', jsonb_build_object(
+      'id', v_user.id,
+      'firstName', v_user.first_name,
+      'lastName', v_user.last_name,
+      'username', v_user.username,
+      'role', v_user.role,
+      'createdAt', v_user.created_at
+    )
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_logout(p_token TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  DELETE FROM public.user_sessions WHERE token = p_token;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_me(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user public.users := public._ls_resolve_session(p_token);
+BEGIN
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'firstName', v_user.first_name,
+    'lastName', v_user.last_name,
+    'username', v_user.username,
+    'role', v_user.role,
+    'createdAt', v_user.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_admin_create_user(
+  p_token TEXT,
+  p_first_name TEXT,
+  p_last_name TEXT,
+  p_username TEXT,
+  p_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_first TEXT := trim(COALESCE(p_first_name, ''));
+  v_last TEXT := trim(COALESCE(p_last_name, ''));
+  v_username TEXT;
+  v_user public.users;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  IF v_first = '' THEN RAISE EXCEPTION 'Inserisci il Nome.'; END IF;
+  IF v_last = '' THEN RAISE EXCEPTION 'Inserisci il Cognome.'; END IF;
+  v_username := public._ls_validate_username(p_username);
+
+  IF p_password IS NULL OR char_length(p_password) < 6 THEN
+    RAISE EXCEPTION 'La password deve contenere almeno 6 caratteri.';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.users WHERE LOWER(username) = LOWER(v_username)) THEN
+    RAISE EXCEPTION 'Lo username "%" è già occupato. Scegline un altro.', v_username;
+  END IF;
+
+  INSERT INTO public.users (first_name, last_name, username, role)
+  VALUES (v_first, v_last, v_username, 'user')
+  RETURNING * INTO v_user;
+
+  INSERT INTO public.user_credentials (user_id, password_hash)
+  VALUES (v_user.id, crypt(p_password, gen_salt('bf', 10)));
+
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'firstName', v_user.first_name,
+    'lastName', v_user.last_name,
+    'username', v_user.username,
+    'role', v_user.role,
+    'createdAt', v_user.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_lookup_user(p_token TEXT, p_username TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_user public.users;
+BEGIN
+  SELECT * INTO v_user
+  FROM public.users
+  WHERE role <> 'admin' AND LOWER(username) = LOWER(trim(COALESCE(p_username, '')));
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_user.id,
+    'firstName', v_user.first_name,
+    'lastName', v_user.last_name,
+    'username', v_user.username,
+    'role', v_user.role,
+    'createdAt', v_user.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_search_users(p_token TEXT, p_query TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_q TEXT := LOWER(trim(COALESCE(p_query, '')));
+BEGIN
+  IF v_q = '' THEN
+    RETURN '[]'::jsonb;
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', u.id,
+          'firstName', u.first_name,
+          'lastName', u.last_name,
+          'username', u.username,
+          'role', u.role,
+          'createdAt', u.created_at
+        )
+      )
+      FROM (
+        SELECT *
+        FROM public.users
+        WHERE role <> 'admin'
+          AND id <> v_actor.id
+          AND (
+            LOWER(username) LIKE '%' || v_q || '%'
+            OR LOWER(first_name || ' ' || last_name) LIKE '%' || v_q || '%'
+          )
+        ORDER BY username ASC
+        LIMIT 8
+      ) u
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_list_games(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', g.id,
+          'slug', g.slug,
+          'name', g.name,
+          'pointsPerWin', g.points_per_win,
+          'iconUrl', g.icon_url,
+          'accentColor', g.accent_color,
+          'sortOrder', g.sort_order,
+          'createdAt', g.created_at
+        ) ORDER BY g.sort_order ASC, g.created_at ASC
+      )
+      FROM public.games g
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_create_game(
+  p_token TEXT,
+  p_name TEXT,
+  p_points_per_win INTEGER,
+  p_icon_url TEXT,
+  p_accent_color TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_name TEXT := trim(COALESCE(p_name, ''));
+  v_slug TEXT;
+  v_next_sort INTEGER;
+  v_game public.games;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  IF v_name = '' OR char_length(v_name) > 50 THEN
+    RAISE EXCEPTION 'Inserisci un nome valido per il gioco (max 50 caratteri).';
+  END IF;
+
+  IF p_points_per_win IS NULL OR p_points_per_win < 1 OR p_points_per_win > 100 THEN
+    RAISE EXCEPTION 'I punti per vittoria devono essere un numero intero positivo (da 1 a 100).';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.games WHERE LOWER(name) = LOWER(v_name)) THEN
+    RAISE EXCEPTION 'Il gioco "%" esiste già.', v_name;
+  END IF;
+
+  v_slug := regexp_replace(LOWER(v_name), '[^a-z0-9]+', '-', 'g');
+  v_slug := trim(BOTH '-' FROM v_slug);
+  IF v_slug = '' THEN v_slug := 'game-' || extract(epoch from now())::bigint::text; END IF;
+
+  SELECT COALESCE(MAX(sort_order), 0) + 1 INTO v_next_sort FROM public.games;
+
+  INSERT INTO public.games (slug, name, points_per_win, icon_url, accent_color, sort_order)
+  VALUES (
+    v_slug,
+    v_name,
+    p_points_per_win,
+    COALESCE(NULLIF(trim(p_icon_url), ''), '/favicon.svg'),
+    COALESCE(NULLIF(trim(p_accent_color), ''), '#9CBCF8'),
+    v_next_sort
+  )
+  RETURNING * INTO v_game;
+
+  RETURN jsonb_build_object(
+    'id', v_game.id,
+    'slug', v_game.slug,
+    'name', v_game.name,
+    'pointsPerWin', v_game.points_per_win,
+    'iconUrl', v_game.icon_url,
+    'accentColor', v_game.accent_color,
+    'sortOrder', v_game.sort_order,
+    'createdAt', v_game.created_at
+  );
+END;
+$$;
+
+-- Elenco gruppi strettamente privato: l'Admin di sistema riceve sempre lista vuota
+CREATE OR REPLACE FUNCTION public.ls_list_groups(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  IF v_actor.role = 'admin' THEN
+    RETURN '[]'::jsonb;
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', g.id,
+          'name', g.name,
+          'createdBy', g.created_by,
+          'createdAt', g.created_at,
+          'memberIds', COALESCE(
+            (SELECT jsonb_agg(gm.user_id ORDER BY gm.joined_at ASC) FROM public.group_members gm WHERE gm.group_id = g.id),
+            '[]'::jsonb
+          ),
+          'members', COALESCE(
+            (
+              SELECT jsonb_agg(
+                jsonb_build_object(
+                  'id', u.id,
+                  'firstName', u.first_name,
+                  'lastName', u.last_name,
+                  'username', u.username,
+                  'role', u.role,
+                  'createdAt', u.created_at
+                ) ORDER BY gm.joined_at ASC
+              )
+              FROM public.group_members gm
+              JOIN public.users u ON u.id = gm.user_id
+              WHERE gm.group_id = g.id
+            ),
+            '[]'::jsonb
+          )
+        ) ORDER BY g.created_at ASC
+      )
+      FROM public.groups g
+      WHERE EXISTS (
+        SELECT 1 FROM public.group_members gm
+        WHERE gm.group_id = g.id AND gm.user_id = v_actor.id
+      )
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_create_group(
+  p_token TEXT,
+  p_name TEXT,
+  p_member_usernames TEXT[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_name TEXT := trim(COALESCE(p_name, ''));
+  v_group public.groups;
+  v_uname TEXT;
+  v_member_id UUID;
+BEGIN
+  IF v_actor.role = 'admin' THEN
+    RAISE EXCEPTION 'L''account Admin di sistema gestisce esclusivamente giochi e utenti globali, non i gruppi privati.';
+  END IF;
+
+  IF v_name = '' OR char_length(v_name) > 60 THEN
+    RAISE EXCEPTION 'Inserisci un nome valido per il gruppo (max 60 caratteri).';
+  END IF;
+
+  -- Verifica preliminare username invitati
+  IF p_member_usernames IS NOT NULL THEN
+    FOREACH v_uname IN ARRAY p_member_usernames LOOP
+      IF trim(COALESCE(v_uname, '')) <> '' THEN
+        SELECT id INTO v_member_id
+        FROM public.users
+        WHERE role <> 'admin' AND LOWER(username) = LOWER(trim(v_uname));
+
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'Username non trovato: %', trim(v_uname);
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
+
+  INSERT INTO public.groups (name, created_by)
+  VALUES (v_name, v_actor.id)
+  RETURNING * INTO v_group;
+
+  -- Solo il creatore entra immediatamente nel gruppo; gli altri ricevono invito pendente
+  INSERT INTO public.group_members (group_id, user_id)
+  VALUES (v_group.id, v_actor.id)
+  ON CONFLICT DO NOTHING;
+
+  IF p_member_usernames IS NOT NULL THEN
+    FOREACH v_uname IN ARRAY p_member_usernames LOOP
+      IF trim(COALESCE(v_uname, '')) <> '' THEN
+        SELECT id INTO v_member_id
+        FROM public.users
+        WHERE role <> 'admin' AND LOWER(username) = LOWER(trim(v_uname));
+
+        IF v_member_id <> v_actor.id AND NOT EXISTS (
+          SELECT 1 FROM public.group_invitations
+          WHERE group_id = v_group.id AND invitee_user_id = v_member_id AND status = 'pending'
+        ) THEN
+          INSERT INTO public.group_invitations (group_id, invited_by_user_id, invitee_user_id, status)
+          VALUES (v_group.id, v_actor.id, v_member_id, 'pending');
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
+
+  RETURN (
+    SELECT elem
+    FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+    WHERE elem->>'id' = v_group.id::text
+    LIMIT 1
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_invite_group_members(
+  p_token TEXT,
+  p_group_id UUID,
+  p_member_usernames TEXT[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_uname TEXT;
+  v_target public.users;
+BEGIN
+  IF v_group.created_by <> v_actor.id THEN
+    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può invitare partecipanti.';
+  END IF;
+
+  IF p_member_usernames IS NULL OR array_length(p_member_usernames, 1) IS NULL THEN
+    RAISE EXCEPTION 'Inserisci almeno uno username da invitare.';
+  END IF;
+
+  FOREACH v_uname IN ARRAY p_member_usernames LOOP
+    IF trim(COALESCE(v_uname, '')) <> '' THEN
+      SELECT * INTO v_target
+      FROM public.users
+      WHERE role <> 'admin' AND LOWER(username) = LOWER(trim(v_uname));
+
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Username non trovato: %', trim(v_uname);
+      END IF;
+
+      IF EXISTS (
+        SELECT 1 FROM public.group_members WHERE group_id = p_group_id AND user_id = v_target.id
+      ) THEN
+        RAISE EXCEPTION '% fa già parte di questo gruppo.', trim(v_target.first_name || ' ' || v_target.last_name);
+      END IF;
+
+      IF NOT EXISTS (
+        SELECT 1 FROM public.group_invitations
+        WHERE group_id = p_group_id AND invitee_user_id = v_target.id AND status = 'pending'
+      ) THEN
+        INSERT INTO public.group_invitations (group_id, invited_by_user_id, invitee_user_id, status)
+        VALUES (p_group_id, v_actor.id, v_target.id, 'pending');
+      END IF;
+    END IF;
+  END LOOP;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', i.id,
+          'groupId', i.group_id,
+          'groupName', v_group.name,
+          'invitedByUserId', i.invited_by_user_id,
+          'invitedByFullName', trim(u_from.first_name || ' ' || u_from.last_name),
+          'invitedByUsername', u_from.username,
+          'inviteeUserId', i.invitee_user_id,
+          'inviteeFullName', trim(u_to.first_name || ' ' || u_to.last_name),
+          'inviteeUsername', u_to.username,
+          'status', i.status,
+          'createdAt', i.created_at
+        ) ORDER BY i.created_at DESC
+      )
+      FROM public.group_invitations i
+      JOIN public.users u_from ON u_from.id = i.invited_by_user_id
+      JOIN public.users u_to ON u_to.id = i.invitee_user_id
+      WHERE i.group_id = p_group_id AND i.status = 'pending'
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_cancel_group_invitation(
+  p_token TEXT,
+  p_group_id UUID,
+  p_invitation_id UUID
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+BEGIN
+  IF v_group.created_by <> v_actor.id THEN
+    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può annullare un invito.';
+  END IF;
+
+  DELETE FROM public.group_invitations
+  WHERE id = p_invitation_id AND group_id = p_group_id AND status = 'pending';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Invito non trovato o già gestito.';
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_list_my_invitations(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  IF v_actor.role = 'admin' THEN
+    RETURN '[]'::jsonb;
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', i.id,
+          'groupId', i.group_id,
+          'groupName', g.name,
+          'invitedByUserId', i.invited_by_user_id,
+          'invitedByFullName', trim(u_from.first_name || ' ' || u_from.last_name),
+          'invitedByUsername', u_from.username,
+          'inviteeUserId', i.invitee_user_id,
+          'inviteeFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
+          'inviteeUsername', v_actor.username,
+          'status', i.status,
+          'createdAt', i.created_at
+        ) ORDER BY i.created_at DESC
+      )
+      FROM public.group_invitations i
+      JOIN public.groups g ON g.id = i.group_id
+      JOIN public.users u_from ON u_from.id = i.invited_by_user_id
+      WHERE i.invitee_user_id = v_actor.id AND i.status = 'pending'
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_respond_group_invitation(
+  p_token TEXT,
+  p_invitation_id UUID,
+  p_decision TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_inv public.group_invitations;
+BEGIN
+  IF v_actor.role = 'admin' THEN
+    RAISE EXCEPTION 'Operazione non consentita.';
+  END IF;
+
+  SELECT * INTO v_inv
+  FROM public.group_invitations
+  WHERE id = p_invitation_id AND invitee_user_id = v_actor.id AND status = 'pending';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Invito non trovato o già gestito.';
+  END IF;
+
+  IF p_decision = 'accept' THEN
+    UPDATE public.group_invitations SET status = 'accepted' WHERE id = v_inv.id;
+    INSERT INTO public.group_members (group_id, user_id)
+    VALUES (v_inv.group_id, v_actor.id)
+    ON CONFLICT DO NOTHING;
+
+    RETURN jsonb_build_object(
+      'group',
+      (
+        SELECT elem
+        FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+        WHERE elem->>'id' = v_inv.group_id::text
+        LIMIT 1
+      )
+    );
+  ELSIF p_decision = 'decline' THEN
+    UPDATE public.group_invitations SET status = 'declined' WHERE id = v_inv.id;
+    RETURN jsonb_build_object('group', NULL);
+  ELSE
+    RAISE EXCEPTION 'Decisione invito non valida.';
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_remove_group_member(
+  p_token TEXT,
+  p_group_id UUID,
+  p_target_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+BEGIN
+  IF v_group.created_by <> v_actor.id THEN
+    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può rimuovere partecipanti.';
+  END IF;
+
+  IF p_target_user_id = v_actor.id THEN
+    RAISE EXCEPTION 'Non puoi rimuovere te stesso da qui: usa il pulsante "Abbandona gruppo".';
+  END IF;
+
+  DELETE FROM public.group_members
+  WHERE group_id = p_group_id AND user_id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Questo utente non fa parte del gruppo.';
+  END IF;
+
+  DELETE FROM public.scores WHERE group_id = p_group_id AND user_id = p_target_user_id;
+  DELETE FROM public.group_score_grants WHERE group_id = p_group_id AND user_id = p_target_user_id;
+
+  UPDATE public.chat_messages
+  SET request_status = 'revoked'
+  WHERE group_id = p_group_id
+    AND user_id = p_target_user_id
+    AND kind = 'score_request'
+    AND request_status IN ('pending', 'approved');
+
+  RETURN (
+    SELECT elem
+    FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+    WHERE elem->>'id' = p_group_id::text
+    LIMIT 1
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_leave_group(p_token TEXT, p_group_id UUID)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_next_owner UUID;
+BEGIN
+  DELETE FROM public.group_members
+  WHERE group_id = p_group_id AND user_id = v_actor.id;
+
+  DELETE FROM public.group_score_grants
+  WHERE group_id = p_group_id AND user_id = v_actor.id;
+
+  SELECT user_id INTO v_next_owner
+  FROM public.group_members
+  WHERE group_id = p_group_id
+  ORDER BY joined_at ASC
+  LIMIT 1;
+
+  IF v_next_owner IS NULL THEN
+    DELETE FROM public.groups WHERE id = p_group_id;
+  ELSIF v_group.created_by = v_actor.id THEN
+    UPDATE public.groups SET created_by = v_next_owner WHERE id = p_group_id;
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(p_token TEXT, p_group_id UUID)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_group_json JSONB;
+BEGIN
+  SELECT elem INTO v_group_json
+  FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+  WHERE elem->>'id' = p_group_id::text
+  LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'group', v_group_json,
+    'scores', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', s.id,
+            'groupId', s.group_id,
+            'gameId', s.game_id,
+            'userId', s.user_id,
+            'wins', s.wins,
+            'points', s.points,
+            'updatedAt', s.updated_at
+          )
+        )
+        FROM public.scores s
+        WHERE s.group_id = p_group_id
+      ),
+      '[]'::jsonb
+    ),
+    'reactions', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', r.id,
+            'groupId', r.group_id,
+            'gameId', r.game_id,
+            'targetUserId', r.target_user_id,
+            'userId', r.user_id,
+            'userFullName', trim(u.first_name || ' ' || u.last_name),
+            'emoji', r.emoji,
+            'createdAt', r.created_at
+          ) ORDER BY r.created_at ASC
+        )
+        FROM public.score_reactions r
+        JOIN public.users u ON u.id = r.user_id
+        WHERE r.group_id = p_group_id
+      ),
+      '[]'::jsonb
+    ),
+    'comments', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', c.id,
+            'groupId', c.group_id,
+            'gameId', c.game_id,
+            'targetUserId', c.target_user_id,
+            'userId', c.user_id,
+            'userFullName', trim(u.first_name || ' ' || u.last_name),
+            'message', c.message,
+            'createdAt', c.created_at
+          ) ORDER BY c.created_at ASC
+        )
+        FROM public.score_comments c
+        JOIN public.users u ON u.id = c.user_id
+        WHERE c.group_id = p_group_id
+      ),
+      '[]'::jsonb
+    ),
+    'messages', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', m.id,
+            'groupId', m.group_id,
+            'userId', m.user_id,
+            'userFullName', trim(u.first_name || ' ' || u.last_name),
+            'message', m.message,
+            'kind', m.kind,
+            'requestStatus', m.request_status,
+            'approvedUntil', m.approved_until,
+            'createdAt', m.created_at
+          ) ORDER BY m.created_at ASC
+        )
+        FROM public.chat_messages m
+        JOIN public.users u ON u.id = m.user_id
+        WHERE m.group_id = p_group_id
+      ),
+      '[]'::jsonb
+    ),
+    'scoreGrants', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'groupId', sg.group_id,
+            'userId', sg.user_id,
+            'grantedBy', sg.granted_by,
+            'expiresAt', sg.expires_at
+          )
+        )
+        FROM public.group_score_grants sg
+        WHERE sg.group_id = p_group_id AND sg.expires_at > NOW()
+      ),
+      '[]'::jsonb
+    ),
+    'pendingGroupInvitations', CASE
+      WHEN v_group.created_by = v_actor.id THEN COALESCE(
+        (
+          SELECT jsonb_agg(
+            jsonb_build_object(
+              'id', i.id,
+              'groupId', i.group_id,
+              'groupName', v_group.name,
+              'invitedByUserId', i.invited_by_user_id,
+              'invitedByFullName', trim(u_from.first_name || ' ' || u_from.last_name),
+              'invitedByUsername', u_from.username,
+              'inviteeUserId', i.invitee_user_id,
+              'inviteeFullName', trim(u_to.first_name || ' ' || u_to.last_name),
+              'inviteeUsername', u_to.username,
+              'status', i.status,
+              'createdAt', i.created_at
+            ) ORDER BY i.created_at DESC
+          )
+          FROM public.group_invitations i
+          JOIN public.users u_from ON u_from.id = i.invited_by_user_id
+          JOIN public.users u_to ON u_to.id = i.invitee_user_id
+          WHERE i.group_id = p_group_id AND i.status = 'pending'
+        ),
+        '[]'::jsonb
+      )
+      ELSE '[]'::jsonb
+    END
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_request_score_edit(
+  p_token TEXT,
+  p_group_id UUID,
+  p_note TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_text TEXT := 'Richiedo il permesso temporaneo di aggiornare i punteggi del gruppo.';
+  v_row public.chat_messages;
+BEGIN
+  IF v_group.created_by = v_actor.id THEN
+    RAISE EXCEPTION 'Sei già l''amministratore del gruppo: puoi modificare i punteggi direttamente.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.group_score_grants
+    WHERE group_id = p_group_id AND user_id = v_actor.id AND expires_at > NOW()
+  ) THEN
+    RAISE EXCEPTION 'Hai già il permesso temporaneo attivo per aggiornare i punteggi.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.chat_messages
+    WHERE group_id = p_group_id
+      AND user_id = v_actor.id
+      AND kind = 'score_request'
+      AND request_status = 'pending'
+  ) THEN
+    RAISE EXCEPTION 'Hai già una richiesta in attesa di approvazione dall''amministratore del gruppo.';
+  END IF;
+
+  IF trim(COALESCE(p_note, '')) <> '' THEN
+    v_text := public._ls_sanitize_text(p_note, 240);
+  END IF;
+
+  INSERT INTO public.chat_messages (group_id, user_id, message, kind, request_status)
+  VALUES (p_group_id, v_actor.id, v_text, 'score_request', 'pending')
+  RETURNING * INTO v_row;
+
+  RETURN jsonb_build_object(
+    'id', v_row.id,
+    'groupId', v_row.group_id,
+    'userId', v_row.user_id,
+    'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
+    'message', v_row.message,
+    'kind', v_row.kind,
+    'requestStatus', v_row.request_status,
+    'approvedUntil', v_row.approved_until,
+    'createdAt', v_row.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_respond_score_request(
+  p_token TEXT,
+  p_group_id UUID,
+  p_message_id UUID,
+  p_decision TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_msg public.chat_messages;
+  v_expires TIMESTAMPTZ;
+BEGIN
+  IF v_group.created_by <> v_actor.id THEN
+    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può gestire i permessi.';
+  END IF;
+
+  SELECT * INTO v_msg
+  FROM public.chat_messages
+  WHERE id = p_message_id AND group_id = p_group_id AND kind = 'score_request';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Richiesta non trovata nella chat del gruppo.';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.group_members WHERE group_id = p_group_id AND user_id = v_msg.user_id
+  ) THEN
+    RAISE EXCEPTION 'L''utente che ha inviato la richiesta non fa più parte del gruppo.';
+  END IF;
+
+  IF p_decision = 'approve' THEN
+    IF v_msg.request_status <> 'pending' THEN
+      RAISE EXCEPTION 'Questa richiesta è già stata gestita.';
+    END IF;
+    v_expires := NOW() + INTERVAL '15 minutes';
+
+    UPDATE public.chat_messages
+    SET request_status = 'approved', approved_until = v_expires
+    WHERE id = v_msg.id
+    RETURNING * INTO v_msg;
+
+    INSERT INTO public.group_score_grants (group_id, user_id, granted_by, expires_at)
+    VALUES (p_group_id, v_msg.user_id, v_actor.id, v_expires)
+    ON CONFLICT (group_id, user_id)
+    DO UPDATE SET granted_by = EXCLUDED.granted_by, expires_at = EXCLUDED.expires_at;
+
+  ELSIF p_decision = 'reject' THEN
+    IF v_msg.request_status <> 'pending' THEN
+      RAISE EXCEPTION 'Questa richiesta è già stata gestita.';
+    END IF;
+    UPDATE public.chat_messages
+    SET request_status = 'rejected'
+    WHERE id = v_msg.id
+    RETURNING * INTO v_msg;
+
+  ELSIF p_decision = 'revoke' THEN
+    UPDATE public.chat_messages
+    SET request_status = 'revoked'
+    WHERE id = v_msg.id
+    RETURNING * INTO v_msg;
+
+    DELETE FROM public.group_score_grants
+    WHERE group_id = p_group_id AND user_id = v_msg.user_id;
+  ELSE
+    RAISE EXCEPTION 'Decisione non valida.';
+  END IF;
+
+  RETURN jsonb_build_object('ok', TRUE);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_award_win(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id UUID,
+  p_target_user_id UUID,
+  p_delta_wins INTEGER DEFAULT 1
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_game public.games;
+  v_score public.scores;
+  v_next_points INTEGER;
+  v_next_wins INTEGER;
+BEGIN
+  IF p_delta_wins IS NULL OR p_delta_wins = 0 OR abs(p_delta_wins) > 50 THEN
+    RAISE EXCEPTION 'Variazione vittorie non valida.';
+  END IF;
+
+  SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin'
+  ) THEN
+    RAISE EXCEPTION 'Giocatore non presente nel gruppo selezionato.';
+  END IF;
+
+  SELECT * INTO v_score
+  FROM public.scores
+  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    v_next_wins := GREATEST(0, p_delta_wins);
+    v_next_points := v_next_wins * v_game.points_per_win;
+    INSERT INTO public.scores (group_id, game_id, user_id, wins, points)
+    VALUES (p_group_id, p_game_id, p_target_user_id, v_next_wins, v_next_points)
+    RETURNING * INTO v_score;
+  ELSE
+    v_next_points := GREATEST(0, v_score.points + (p_delta_wins * v_game.points_per_win));
+    v_next_wins := CASE WHEN v_next_points = 0 THEN 0 ELSE GREATEST(0, v_score.wins + p_delta_wins) END;
+    UPDATE public.scores
+    SET wins = v_next_wins, points = v_next_points, updated_at = NOW()
+    WHERE id = v_score.id
+    RETURNING * INTO v_score;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_score.id,
+    'groupId', v_score.group_id,
+    'gameId', v_score.game_id,
+    'userId', v_score.user_id,
+    'wins', v_score.wins,
+    'points', v_score.points,
+    'updatedAt', v_score.updated_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_set_score_manual(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id UUID,
+  p_target_user_id UUID,
+  p_points INTEGER
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_game public.games;
+  v_score public.scores;
+  v_wins INTEGER;
+BEGIN
+  IF p_points IS NULL OR p_points < 0 OR p_points > 1000000 THEN
+    RAISE EXCEPTION 'Il punteggio deve essere un numero intero maggiore o uguale a 0.';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin'
+  ) THEN
+    RAISE EXCEPTION 'Giocatore non presente nel gruppo selezionato.';
+  END IF;
+
+  SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
+
+  v_wins := FLOOR(p_points::numeric / v_game.points_per_win)::INTEGER;
+
+  INSERT INTO public.scores (group_id, game_id, user_id, wins, points, updated_at)
+  VALUES (p_group_id, p_game_id, p_target_user_id, v_wins, p_points, NOW())
+  ON CONFLICT (group_id, game_id, user_id)
+  DO UPDATE SET wins = EXCLUDED.wins, points = EXCLUDED.points, updated_at = NOW()
+  RETURNING * INTO v_score;
+
+  RETURN jsonb_build_object(
+    'id', v_score.id,
+    'groupId', v_score.group_id,
+    'gameId', v_score.game_id,
+    'userId', v_score.user_id,
+    'wins', v_score.wins,
+    'points', v_score.points,
+    'updatedAt', v_score.updated_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_toggle_reaction(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id TEXT,
+  p_target_user_id UUID,
+  p_emoji TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_emoji TEXT := trim(COALESCE(p_emoji, ''));
+  v_existing UUID;
+  v_added BOOLEAN := FALSE;
+BEGIN
+  IF v_emoji = '' OR char_length(v_emoji) > 8 THEN
+    RAISE EXCEPTION 'Reazione emoji non valida.';
+  END IF;
+
+  SELECT id INTO v_existing
+  FROM public.score_reactions
+  WHERE group_id = p_group_id
+    AND game_id = p_game_id
+    AND target_user_id = p_target_user_id
+    AND user_id = v_actor.id
+    AND emoji = v_emoji;
+
+  IF FOUND THEN
+    DELETE FROM public.score_reactions WHERE id = v_existing;
+  ELSE
+    INSERT INTO public.score_reactions (group_id, game_id, target_user_id, user_id, emoji)
+    VALUES (p_group_id, p_game_id, p_target_user_id, v_actor.id, v_emoji);
+    v_added := TRUE;
+  END IF;
+
+  RETURN jsonb_build_object('added', v_added);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_add_comment(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id TEXT,
+  p_target_user_id UUID,
+  p_message TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_msg TEXT := public._ls_sanitize_text(p_message, 400);
+  v_comment public.score_comments;
+BEGIN
+  INSERT INTO public.score_comments (group_id, game_id, target_user_id, user_id, message)
+  VALUES (p_group_id, p_game_id, p_target_user_id, v_actor.id, v_msg)
+  RETURNING * INTO v_comment;
+
+  RETURN jsonb_build_object(
+    'id', v_comment.id,
+    'groupId', v_comment.group_id,
+    'gameId', v_comment.game_id,
+    'targetUserId', v_comment.target_user_id,
+    'userId', v_comment.user_id,
+    'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
+    'message', v_comment.message,
+    'createdAt', v_comment.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_send_chat_message(
+  p_token TEXT,
+  p_group_id UUID,
+  p_message TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_msg TEXT := public._ls_sanitize_text(p_message, 1000);
+  v_row public.chat_messages;
+BEGIN
+  INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+  VALUES (p_group_id, v_actor.id, v_msg, 'text')
+  RETURNING * INTO v_row;
+
+  RETURN jsonb_build_object(
+    'id', v_row.id,
+    'groupId', v_row.group_id,
+    'userId', v_row.user_id,
+    'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
+    'message', v_row.message,
+    'kind', v_row.kind,
+    'createdAt', v_row.created_at
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.ls_register(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_login(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_logout(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_me(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_admin_create_user(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_lookup_user(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_search_users(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_list_games(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_create_game(TEXT, TEXT, INTEGER, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_list_groups(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_create_group(TEXT, TEXT, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_invite_group_members(TEXT, UUID, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_cancel_group_invitation(TEXT, UUID, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_list_my_invitations(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_respond_group_invitation(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_remove_group_member(TEXT, UUID, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_leave_group(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_get_group_snapshot(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_request_score_edit(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_respond_score_request(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_award_win(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_set_score_manual(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_toggle_reaction(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_add_comment(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_send_chat_message(TEXT, UUID, TEXT) TO anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 5. SUPABASE REALTIME
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.games; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.scores; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_reactions; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_comments; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.chat_messages; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.group_members; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.group_invitations; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.group_score_grants; EXCEPTION WHEN duplicate_object THEN NULL; END;
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 6. SEED AUTOMATICO: ACCOUNT ADMIN + GIOCHI DI DEFAULT
+-- ----------------------------------------------------------------------------
+
+DO $$
+DECLARE
+  v_admin_id UUID;
+BEGIN
+  SELECT id INTO v_admin_id FROM public.users WHERE LOWER(username) = 'admin';
+  IF v_admin_id IS NULL THEN
+    INSERT INTO public.users (first_name, last_name, username, role)
+    VALUES ('Admin', '', 'Admin', 'admin')
+    RETURNING id INTO v_admin_id;
+
+    INSERT INTO public.user_credentials (user_id, password_hash)
+    VALUES (v_admin_id, crypt('689951', gen_salt('bf', 10)));
+  END IF;
+END $$;
+
+INSERT INTO public.games (slug, name, points_per_win, icon_url, accent_color, sort_order)
+VALUES
+  ('sumbreak', 'SumBreak', 1, '/assets/games/sumbreak.jpg', '#9CBCF8', 1),
+  ('wend',     'Wend',     1, '/assets/games/wend.png',     '#E8F094', 2),
+  ('queens',   'Queens',   2, '/assets/games/queens.jpg',   '#B4A4DC', 3),
+  ('patches',  'Patches',  2, '/assets/games/patches.jpg',  '#BCDCA4', 4),
+  ('zip',      'Zip',      2, '/assets/games/zip.png',      '#F4CC98', 5)
+ON CONFLICT (slug) DO NOTHING;

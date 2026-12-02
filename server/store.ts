@@ -1,0 +1,1134 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import {
+  ADMIN_ONLY_MESSAGE,
+  DEFAULT_GAMES_SEED,
+  getDisplayName,
+} from '../src/lib/constants';
+import {
+  sanitizePlainText,
+  validatePointsPerWin,
+  validateRegistrationInput,
+} from '../src/lib/validation';
+import type {
+  AuthSession,
+  ChatMessage,
+  CreateGameInput,
+  CreateGroupInput,
+  Game,
+  Group,
+  GroupInvitation,
+  GroupInvitationStatus,
+  GroupSnapshot,
+  LoginInput,
+  RegisterInput,
+  ScoreComment,
+  ScoreEditGrant,
+  ScoreEntry,
+  ScoreReaction,
+  User,
+} from '../src/types/models';
+
+export const TEMP_SCORE_GRANT_DURATION_MS = 15 * 60 * 1000; // 15 minuti
+
+interface StoredUser extends User {
+  passwordHash: string;
+}
+
+interface StoredSession {
+  token: string;
+  userId: string;
+  createdAt: string;
+}
+
+interface StoredGroup {
+  id: string;
+  name: string;
+  createdBy: string;
+  createdAt: string;
+  memberIds: string[];
+}
+
+interface StoredGroupInvitation {
+  id: string;
+  groupId: string;
+  invitedByUserId: string;
+  inviteeUserId: string;
+  status: GroupInvitationStatus;
+  createdAt: string;
+}
+
+export interface DatabaseSchema {
+  version: number;
+  users: StoredUser[];
+  sessions: StoredSession[];
+  games: Game[];
+  groups: StoredGroup[];
+  invitations: StoredGroupInvitation[];
+  scores: ScoreEntry[];
+  reactions: ScoreReaction[];
+  comments: ScoreComment[];
+  messages: ChatMessage[];
+  scoreGrants: ScoreEditGrant[];
+}
+
+export class AppError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class LocalJsonStore {
+  private filePath: string;
+  private db: DatabaseSchema;
+
+  constructor(filePath?: string) {
+    this.filePath =
+      filePath ?? path.resolve(process.cwd(), 'data', 'linkstory-db.json');
+    this.db = this.loadOrInitialize();
+  }
+
+  private createInitialSeed(): DatabaseSchema {
+    const now = new Date().toISOString();
+    const adminPasswordHash = bcrypt.hashSync('689951', 10);
+
+    const adminUser: StoredUser = {
+      id: 'user-admin',
+      firstName: 'Admin',
+      lastName: '',
+      username: 'Admin',
+      role: 'admin',
+      passwordHash: adminPasswordHash,
+      createdAt: now,
+    };
+
+    const seededGames: Game[] = DEFAULT_GAMES_SEED.map((g) => ({
+      ...g,
+      createdAt: now,
+    }));
+
+    return {
+      version: 3,
+      users: [adminUser],
+      sessions: [],
+      games: seededGames,
+      groups: [],
+      invitations: [],
+      scores: [],
+      reactions: [],
+      comments: [],
+      messages: [],
+      scoreGrants: [],
+    };
+  }
+
+  private loadOrInitialize(): DatabaseSchema {
+    if (fs.existsSync(this.filePath)) {
+      try {
+        const raw = fs.readFileSync(this.filePath, 'utf-8');
+        const parsed = JSON.parse(raw) as DatabaseSchema;
+        if (!parsed.users?.some((u) => u.role === 'admin')) {
+          const seed = this.createInitialSeed();
+          parsed.users = [seed.users[0], ...(parsed.users ?? [])];
+        }
+        if (!parsed.games || parsed.games.length === 0) {
+          parsed.games = this.createInitialSeed().games;
+        }
+        parsed.sessions = parsed.sessions ?? [];
+        parsed.groups = (parsed.groups ?? [])
+          .filter((g) => Array.isArray(g.memberIds) && g.memberIds.length > 0)
+          .map((g) => ({
+            ...g,
+            createdBy: g.memberIds.includes(g.createdBy)
+              ? g.createdBy
+              : g.memberIds[0],
+          }));
+        parsed.invitations = parsed.invitations ?? [];
+        parsed.scores = parsed.scores ?? [];
+        parsed.reactions = parsed.reactions ?? [];
+        parsed.comments = parsed.comments ?? [];
+        parsed.messages = parsed.messages ?? [];
+        parsed.scoreGrants = parsed.scoreGrants ?? [];
+        return parsed;
+      } catch {
+        // File corrotto: ricrea seed pulito
+      }
+    }
+
+    const initial = this.createInitialSeed();
+    this.persist(initial);
+    return initial;
+  }
+
+  private persist(data: DatabaseSchema = this.db): void {
+    const dir = path.dirname(this.filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, this.filePath);
+  }
+
+  private toPublicUser(u: StoredUser): User {
+    return {
+      id: u.id,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      username: u.username,
+      role: u.role,
+      createdAt: u.createdAt,
+    };
+  }
+
+  private hydrateGroup(g: StoredGroup): Group {
+    const members = g.memberIds
+      .map((id) => this.db.users.find((u) => u.id === id))
+      .filter((u): u is StoredUser => Boolean(u))
+      .map((u) => this.toPublicUser(u));
+
+    return {
+      id: g.id,
+      name: g.name,
+      createdBy: g.createdBy,
+      createdAt: g.createdAt,
+      memberIds: [...g.memberIds],
+      members,
+    };
+  }
+
+  private hydrateInvitation(inv: StoredGroupInvitation): GroupInvitation | null {
+    const group = this.db.groups.find((g) => g.id === inv.groupId);
+    const inviter = this.db.users.find((u) => u.id === inv.invitedByUserId);
+    const invitee = this.db.users.find((u) => u.id === inv.inviteeUserId);
+    if (!group || !inviter || !invitee) return null;
+
+    return {
+      id: inv.id,
+      groupId: group.id,
+      groupName: group.name,
+      invitedByUserId: inviter.id,
+      invitedByFullName: getDisplayName(inviter),
+      invitedByUsername: inviter.username,
+      inviteeUserId: invitee.id,
+      inviteeFullName: getDisplayName(invitee),
+      inviteeUsername: invitee.username,
+      status: inv.status,
+      createdAt: inv.createdAt,
+    };
+  }
+
+  public authenticateToken(token: string | undefined): User {
+    if (!token) {
+      throw new AppError('Sessione non valida o scaduta. Effettua il login.', 401);
+    }
+    const session = this.db.sessions.find((s) => s.token === token);
+    if (!session) {
+      throw new AppError('Sessione non valida o scaduta. Effettua il login.', 401);
+    }
+    const user = this.db.users.find((u) => u.id === session.userId);
+    if (!user) {
+      throw new AppError('Utente non trovato.', 401);
+    }
+    return this.toPublicUser(user);
+  }
+
+  private requireSystemAdmin(user: User): void {
+    if (user.role !== 'admin') {
+      throw new AppError(ADMIN_ONLY_MESSAGE, 403);
+    }
+  }
+
+  private requireGroupMember(user: User, groupId: string): StoredGroup {
+    const group = this.db.groups.find((g) => g.id === groupId);
+    if (!group) {
+      throw new AppError('Gruppo non trovato.', 404);
+    }
+    if (user.role === 'admin' || !group.memberIds.includes(user.id)) {
+      throw new AppError('Non hai accesso a questo gruppo.', 403);
+    }
+    return group;
+  }
+
+  private requireGroupAdmin(user: User, groupId: string): StoredGroup {
+    const group = this.requireGroupMember(user, groupId);
+    if (group.createdBy !== user.id) {
+      throw new AppError(
+        "Azione non consentita: solo l'amministratore del gruppo può eseguire questa operazione.",
+        403
+      );
+    }
+    return group;
+  }
+
+  private getActiveGrantsForGroup(groupId: string, nowMs = Date.now()): ScoreEditGrant[] {
+    return this.db.scoreGrants.filter(
+      (g) => g.groupId === groupId && Date.parse(g.expiresAt) > nowMs
+    );
+  }
+
+  private requireGroupScoreEditor(user: User, groupId: string, nowMs = Date.now()): StoredGroup {
+    const group = this.requireGroupMember(user, groupId);
+    if (group.createdBy === user.id) {
+      return group;
+    }
+    const hasValidGrant = this.getActiveGrantsForGroup(groupId, nowMs).some(
+      (g) => g.userId === user.id
+    );
+    if (!hasValidGrant) {
+      throw new AppError(
+        "Azione non consentita: solo l'amministratore del gruppo o un membro temporaneamente autorizzato può aggiornare i punteggi.",
+        403
+      );
+    }
+    return group;
+  }
+
+  // ==================== AUTH ====================
+
+  public register(input: RegisterInput): AuthSession {
+    const check = validateRegistrationInput(input);
+    if (!check.valid) {
+      throw new AppError(check.error ?? 'Dati di registrazione non validi.', 400);
+    }
+
+    const cleanUsername = input.username.trim();
+    const exists = this.db.users.some(
+      (u) => u.username.toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (exists) {
+      throw new AppError(
+        `Lo username "${cleanUsername}" è già occupato. Scegline un altro.`,
+        409
+      );
+    }
+
+    const now = new Date().toISOString();
+    const newUser: StoredUser = {
+      id: crypto.randomUUID(),
+      firstName: input.firstName.trim(),
+      lastName: input.lastName.trim(),
+      username: cleanUsername,
+      role: 'user',
+      passwordHash: bcrypt.hashSync(input.password, 10),
+      createdAt: now,
+    };
+
+    const token = crypto.randomBytes(32).toString('hex');
+    this.db.users.push(newUser);
+    this.db.sessions.push({ token, userId: newUser.id, createdAt: now });
+    this.persist();
+
+    return {
+      token,
+      user: this.toPublicUser(newUser),
+    };
+  }
+
+  public login(input: LoginInput): AuthSession {
+    const username = input.username.trim();
+    if (!username || !input.password) {
+      throw new AppError('Inserisci username e password.', 400);
+    }
+
+    const stored = this.db.users.find(
+      (u) => u.username.toLowerCase() === username.toLowerCase()
+    );
+    if (!stored || !bcrypt.compareSync(input.password, stored.passwordHash)) {
+      throw new AppError('Username o password non corretti.', 401);
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    this.db.sessions.push({
+      token,
+      userId: stored.id,
+      createdAt: new Date().toISOString(),
+    });
+    this.persist();
+
+    return {
+      token,
+      user: this.toPublicUser(stored),
+    };
+  }
+
+  public logout(token: string | undefined): void {
+    if (!token) return;
+    this.db.sessions = this.db.sessions.filter((s) => s.token !== token);
+    this.persist();
+  }
+
+  // ==================== SYSTEM ADMIN USER CREATION ====================
+
+  public adminCreateUser(actor: User, input: RegisterInput): User {
+    this.requireSystemAdmin(actor);
+    const check = validateRegistrationInput(input);
+    if (!check.valid) {
+      throw new AppError(check.error ?? 'Dati utente non validi.', 400);
+    }
+
+    const cleanUsername = input.username.trim();
+    const exists = this.db.users.some(
+      (u) => u.username.toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (exists) {
+      throw new AppError(
+        `Lo username "${cleanUsername}" è già occupato. Scegline un altro.`,
+        409
+      );
+    }
+
+    const newUser: StoredUser = {
+      id: crypto.randomUUID(),
+      firstName: input.firstName.trim(),
+      lastName: input.lastName.trim(),
+      username: cleanUsername,
+      role: 'user',
+      passwordHash: bcrypt.hashSync(input.password, 10),
+      createdAt: new Date().toISOString(),
+    };
+
+    this.db.users.push(newUser);
+    this.persist();
+    return this.toPublicUser(newUser);
+  }
+
+  public lookupUserByUsername(actor: User, username: string): User | null {
+    void actor;
+    const clean = username.trim().toLowerCase();
+    if (!clean) return null;
+    const found = this.db.users.find(
+      (u) => u.role !== 'admin' && u.username.toLowerCase() === clean
+    );
+    return found ? this.toPublicUser(found) : null;
+  }
+
+  public searchUsersByUsername(actor: User, query: string): User[] {
+    const clean = query.trim().toLowerCase();
+    if (!clean) return [];
+    return this.db.users
+      .filter(
+        (u) =>
+          u.role !== 'admin' &&
+          u.id !== actor.id &&
+          (u.username.toLowerCase().includes(clean) ||
+            `${u.firstName} ${u.lastName}`.toLowerCase().includes(clean))
+      )
+      .slice(0, 8)
+      .map((u) => this.toPublicUser(u));
+  }
+
+  // ==================== GAMES (SYSTEM ADMIN ONLY FOR CREATE) ====================
+
+  public listGames(): Game[] {
+    return [...this.db.games].sort((a, b) => a.sortOrder - b.sortOrder);
+  }
+
+  public createGame(actor: User, input: CreateGameInput): Game {
+    this.requireSystemAdmin(actor);
+    const name = input.name.trim();
+    if (!name || name.length > 50) {
+      throw new AppError('Inserisci un nome valido per il gioco (max 50 caratteri).', 400);
+    }
+    const weightCheck = validatePointsPerWin(input.pointsPerWin);
+    if (!weightCheck.valid) {
+      throw new AppError(weightCheck.error ?? 'Peso non valido.', 400);
+    }
+    const exists = this.db.games.some(
+      (g) => g.name.toLowerCase() === name.toLowerCase()
+    );
+    if (exists) {
+      throw new AppError(`Il gioco "${name}" esiste già.`, 409);
+    }
+
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || `game-${Date.now()}`;
+
+    const maxSort = this.db.games.reduce((m, g) => Math.max(m, g.sortOrder), 0);
+    const newGame: Game = {
+      id: crypto.randomUUID(),
+      slug,
+      name,
+      pointsPerWin: input.pointsPerWin,
+      iconUrl: input.iconUrl.trim() || '/favicon.svg',
+      accentColor: input.accentColor.trim() || '#9CBCF8',
+      sortOrder: maxSort + 1,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.db.games.push(newGame);
+    this.persist();
+    return newGame;
+  }
+
+  // ==================== GROUPS & INVITATIONS (NO DIRECT ADDITION!) ====================
+
+  public listGroups(actor: User): Group[] {
+    if (actor.role === 'admin') {
+      return [];
+    }
+
+    return this.db.groups
+      .filter((g) => g.memberIds.includes(actor.id))
+      .map((g) => this.hydrateGroup(g))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  private createPendingInvitesInternal(
+    actor: User,
+    group: StoredGroup,
+    rawUsernames: string[]
+  ): GroupInvitation[] {
+    const cleaned = rawUsernames.map((u) => u.trim()).filter(Boolean);
+    const missingUsernames: string[] = [];
+    const invitees: StoredUser[] = [];
+
+    for (const uname of cleaned) {
+      const found = this.db.users.find(
+        (u) => u.role !== 'admin' && u.username.toLowerCase() === uname.toLowerCase()
+      );
+      if (!found) {
+        missingUsernames.push(uname);
+      } else if (
+        found.id !== actor.id &&
+        !group.memberIds.includes(found.id) &&
+        !invitees.some((i) => i.id === found.id)
+      ) {
+        invitees.push(found);
+      }
+    }
+
+    if (missingUsernames.length > 0) {
+      throw new AppError(
+        `Username non trovati: ${missingUsernames.join(', ')}`,
+        404
+      );
+    }
+
+    const now = new Date().toISOString();
+    const createdInvites: GroupInvitation[] = [];
+
+    for (const target of invitees) {
+      const existingPending = this.db.invitations.find(
+        (inv) =>
+          inv.groupId === group.id &&
+          inv.inviteeUserId === target.id &&
+          inv.status === 'pending'
+      );
+      if (existingPending) {
+        const hydrated = this.hydrateInvitation(existingPending);
+        if (hydrated) createdInvites.push(hydrated);
+        continue;
+      }
+
+      const newInv: StoredGroupInvitation = {
+        id: crypto.randomUUID(),
+        groupId: group.id,
+        invitedByUserId: actor.id,
+        inviteeUserId: target.id,
+        status: 'pending',
+        createdAt: now,
+      };
+      this.db.invitations.push(newInv);
+      const hydrated = this.hydrateInvitation(newInv);
+      if (hydrated) createdInvites.push(hydrated);
+    }
+
+    return createdInvites;
+  }
+
+  /**
+   * Creazione gruppo:
+   * Il creatore entra subito come unico membro e Amministratore del gruppo;
+   * gli altri username indicati NON vengono aggiunti direttamente ma ricevono
+   * un invito pendente nella propria casella della posta!
+   */
+  public createGroup(actor: User, input: CreateGroupInput): Group {
+    if (actor.role === 'admin') {
+      throw new AppError(
+        "L'account Admin di sistema gestisce esclusivamente giochi e utenti globali, non i gruppi privati.",
+        403
+      );
+    }
+
+    const name = input.name.trim();
+    if (!name || name.length > 60) {
+      throw new AppError('Inserisci un nome valido per il gruppo (max 60 caratteri).', 400);
+    }
+
+    // Valida prima eventuali username da invitare così la creazione è atomica
+    const cleanedInvites = input.memberUsernames.map((u) => u.trim()).filter(Boolean);
+    const missingUsernames = cleanedInvites.filter(
+      (uname) =>
+        !this.db.users.some(
+          (u) => u.role !== 'admin' && u.username.toLowerCase() === uname.toLowerCase()
+        )
+    );
+    if (missingUsernames.length > 0) {
+      throw new AppError(
+        `Username non trovati: ${missingUsernames.join(', ')}`,
+        404
+      );
+    }
+
+    const storedGroup: StoredGroup = {
+      id: crypto.randomUUID(),
+      name,
+      createdBy: actor.id,
+      createdAt: new Date().toISOString(),
+      memberIds: [actor.id],
+    };
+
+    this.db.groups.push(storedGroup);
+    if (cleanedInvites.length > 0) {
+      this.createPendingInvitesInternal(actor, storedGroup, cleanedInvites);
+    }
+    this.persist();
+    return this.hydrateGroup(storedGroup);
+  }
+
+  /**
+   * Invita nuovi utenti in un gruppo esistente (solo Amministratore del gruppo).
+   * Invia richieste pendenti nella casella posta degli utenti invitati (nessuna aggiunta diretta!).
+   */
+  public inviteGroupMembers(
+    actor: User,
+    groupId: string,
+    memberUsernames: string[]
+  ): GroupInvitation[] {
+    const group = this.requireGroupAdmin(actor, groupId);
+    const cleaned = memberUsernames.map((u) => u.trim()).filter(Boolean);
+    if (cleaned.length === 0) {
+      throw new AppError('Inserisci almeno uno username da invitare.', 400);
+    }
+
+    // Verifica se l'utente fa già parte del gruppo
+    for (const uname of cleaned) {
+      const found = this.db.users.find(
+        (u) => u.role !== 'admin' && u.username.toLowerCase() === uname.toLowerCase()
+      );
+      if (found && group.memberIds.includes(found.id)) {
+        throw new AppError(
+          `${getDisplayName(found)} fa già parte di questo gruppo.`,
+          409
+        );
+      }
+    }
+
+    const invites = this.createPendingInvitesInternal(actor, group, cleaned);
+    this.persist();
+    return invites;
+  }
+
+  public cancelGroupInvitation(
+    actor: User,
+    groupId: string,
+    invitationId: string
+  ): void {
+    this.requireGroupAdmin(actor, groupId);
+    const idx = this.db.invitations.findIndex(
+      (i) => i.id === invitationId && i.groupId === groupId && i.status === 'pending'
+    );
+    if (idx === -1) {
+      throw new AppError('Invito non trovato o già gestito.', 404);
+    }
+    this.db.invitations.splice(idx, 1);
+    this.persist();
+  }
+
+  public listMyPendingInvitations(actor: User): GroupInvitation[] {
+    if (actor.role === 'admin') {
+      return [];
+    }
+    return this.db.invitations
+      .filter((i) => i.inviteeUserId === actor.id && i.status === 'pending')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((i) => this.hydrateInvitation(i))
+      .filter((i): i is GroupInvitation => Boolean(i));
+  }
+
+  public respondGroupInvitation(
+    actor: User,
+    invitationId: string,
+    decision: 'accept' | 'decline'
+  ): { group: Group | null } {
+    if (actor.role === 'admin') {
+      throw new AppError('Operazione non consentita.', 403);
+    }
+
+    const inv = this.db.invitations.find(
+      (i) => i.id === invitationId && i.inviteeUserId === actor.id
+    );
+    if (!inv || inv.status !== 'pending') {
+      throw new AppError('Invito non trovato o già gestito.', 404);
+    }
+
+    const group = this.db.groups.find((g) => g.id === inv.groupId);
+    if (!group) {
+      inv.status = 'declined';
+      this.persist();
+      throw new AppError('Il gruppo non esiste più.', 404);
+    }
+
+    if (decision === 'accept') {
+      inv.status = 'accepted';
+      if (!group.memberIds.includes(actor.id)) {
+        group.memberIds.push(actor.id);
+      }
+      this.persist();
+      return { group: this.hydrateGroup(group) };
+    }
+
+    if (decision === 'decline') {
+      inv.status = 'declined';
+      this.persist();
+      return { group: null };
+    }
+
+    throw new AppError('Decisione non valida.', 400);
+  }
+
+  public removeGroupMember(
+    actor: User,
+    groupId: string,
+    targetUserId: string
+  ): Group {
+    const group = this.requireGroupAdmin(actor, groupId);
+    if (targetUserId === actor.id) {
+      throw new AppError(
+        'Non puoi rimuovere te stesso da qui: usa il pulsante "Abbandona gruppo".',
+        400
+      );
+    }
+    if (!group.memberIds.includes(targetUserId)) {
+      throw new AppError('Questo utente non fa parte del gruppo.', 404);
+    }
+
+    group.memberIds = group.memberIds.filter((id) => id !== targetUserId);
+    this.db.scores = this.db.scores.filter(
+      (s) => !(s.groupId === groupId && s.userId === targetUserId)
+    );
+    this.db.scoreGrants = this.db.scoreGrants.filter(
+      (g) => !(g.groupId === groupId && g.userId === targetUserId)
+    );
+    for (const msg of this.db.messages) {
+      if (
+        msg.groupId === groupId &&
+        msg.userId === targetUserId &&
+        msg.kind === 'score_request' &&
+        (msg.requestStatus === 'pending' || msg.requestStatus === 'approved')
+      ) {
+        msg.requestStatus = 'revoked';
+      }
+    }
+
+    this.persist();
+    return this.hydrateGroup(group);
+  }
+
+  public leaveGroup(actor: User, groupId: string): void {
+    const group = this.requireGroupMember(actor, groupId);
+    group.memberIds = group.memberIds.filter((id) => id !== actor.id);
+    this.db.scoreGrants = this.db.scoreGrants.filter(
+      (g) => !(g.groupId === groupId && g.userId === actor.id)
+    );
+
+    if (group.memberIds.length === 0) {
+      this.db.groups = this.db.groups.filter((g) => g.id !== groupId);
+      this.db.invitations = this.db.invitations.filter((i) => i.groupId !== groupId);
+      this.db.scores = this.db.scores.filter((s) => s.groupId !== groupId);
+      this.db.reactions = this.db.reactions.filter((r) => r.groupId !== groupId);
+      this.db.comments = this.db.comments.filter((c) => c.groupId !== groupId);
+      this.db.messages = this.db.messages.filter((m) => m.groupId !== groupId);
+      this.db.scoreGrants = this.db.scoreGrants.filter((g) => g.groupId !== groupId);
+    } else if (group.createdBy === actor.id) {
+      group.createdBy = group.memberIds[0];
+    }
+
+    this.persist();
+  }
+
+  public getGroupSnapshot(actor: User, groupId: string): GroupSnapshot {
+    const group = this.requireGroupMember(actor, groupId);
+    const hydrated = this.hydrateGroup(group);
+    const nowMs = Date.now();
+    const activeGrants = this.getActiveGrantsForGroup(groupId, nowMs);
+
+    const pendingGroupInvitations =
+      group.createdBy === actor.id
+        ? this.db.invitations
+            .filter((i) => i.groupId === groupId && i.status === 'pending')
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((i) => this.hydrateInvitation(i))
+            .filter((i): i is GroupInvitation => Boolean(i))
+        : [];
+
+    return {
+      group: hydrated,
+      scores: this.db.scores
+        .filter((s) => s.groupId === groupId)
+        .map((s) => ({ ...s })),
+      reactions: this.db.reactions
+        .filter((r) => r.groupId === groupId)
+        .map((r) => ({ ...r })),
+      comments: this.db.comments
+        .filter((c) => c.groupId === groupId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((c) => ({ ...c })),
+      messages: this.db.messages
+        .filter((m) => m.groupId === groupId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((m) => ({ ...m })),
+      scoreGrants: activeGrants.map((g) => ({ ...g })),
+      pendingGroupInvitations,
+    };
+  }
+
+  // ==================== RICHIESTA & APPROVAZIONE PERMESSO PUNTEGGI IN CHAT ====================
+
+  public requestScoreEditPermission(
+    actor: User,
+    groupId: string,
+    optionalNote = ''
+  ): ChatMessage {
+    const group = this.requireGroupMember(actor, groupId);
+    if (group.createdBy === actor.id) {
+      throw new AppError(
+        "Sei già l'amministratore del gruppo: puoi modificare i punteggi direttamente.",
+        400
+      );
+    }
+
+    const activeGrants = this.getActiveGrantsForGroup(groupId);
+    if (activeGrants.some((g) => g.userId === actor.id)) {
+      throw new AppError(
+        'Hai già il permesso temporaneo attivo per aggiornare i punteggi.',
+        409
+      );
+    }
+
+    const hasPending = this.db.messages.some(
+      (m) =>
+        m.groupId === groupId &&
+        m.userId === actor.id &&
+        m.kind === 'score_request' &&
+        m.requestStatus === 'pending'
+    );
+    if (hasPending) {
+      throw new AppError(
+        "Hai già una richiesta in attesa di approvazione dall'amministratore del gruppo.",
+        409
+      );
+    }
+
+    let text = 'Richiedo il permesso temporaneo di aggiornare i punteggi del gruppo.';
+    if (optionalNote.trim()) {
+      const sanitized = sanitizePlainText(optionalNote, 240);
+      if (!sanitized.valid || !sanitized.text) {
+        throw new AppError(sanitized.error ?? 'Nota richiesta non valida.', 400);
+      }
+      text = sanitized.text;
+    }
+
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      groupId,
+      userId: actor.id,
+      userFullName: getDisplayName(actor),
+      message: text,
+      createdAt: new Date().toISOString(),
+      kind: 'score_request',
+      requestStatus: 'pending',
+    };
+
+    this.db.messages.push(msg);
+    this.persist();
+    return { ...msg };
+  }
+
+  public respondScoreEditRequest(
+    actor: User,
+    groupId: string,
+    messageId: string,
+    decision: 'approve' | 'reject' | 'revoke',
+    durationMs = TEMP_SCORE_GRANT_DURATION_MS
+  ): { message: ChatMessage; scoreGrants: ScoreEditGrant[] } {
+    const group = this.requireGroupAdmin(actor, groupId);
+
+    const msg = this.db.messages.find(
+      (m) => m.id === messageId && m.groupId === groupId && m.kind === 'score_request'
+    );
+    if (!msg) {
+      throw new AppError('Richiesta non trovata nella chat del gruppo.', 404);
+    }
+
+    if (!group.memberIds.includes(msg.userId)) {
+      throw new AppError(
+        "L'utente che ha inviato la richiesta non fa più parte del gruppo.",
+        400
+      );
+    }
+
+    if (decision === 'approve') {
+      if (msg.requestStatus !== 'pending') {
+        throw new AppError('Questa richiesta è già stata gestita.', 400);
+      }
+      const safeDuration = Math.min(
+        Math.max(1000, durationMs),
+        24 * 60 * 60 * 1000
+      );
+      const expiresAt = new Date(Date.now() + safeDuration).toISOString();
+      msg.requestStatus = 'approved';
+      msg.approvedUntil = expiresAt;
+
+      this.db.scoreGrants = this.db.scoreGrants.filter(
+        (g) => !(g.groupId === groupId && g.userId === msg.userId)
+      );
+      this.db.scoreGrants.push({
+        groupId,
+        userId: msg.userId,
+        grantedBy: actor.id,
+        expiresAt,
+      });
+    } else if (decision === 'reject') {
+      if (msg.requestStatus !== 'pending') {
+        throw new AppError('Questa richiesta è già stata gestita.', 400);
+      }
+      msg.requestStatus = 'rejected';
+    } else if (decision === 'revoke') {
+      msg.requestStatus = 'revoked';
+      this.db.scoreGrants = this.db.scoreGrants.filter(
+        (g) => !(g.groupId === groupId && g.userId === msg.userId)
+      );
+    } else {
+      throw new AppError('Azione non valida.', 400);
+    }
+
+    this.persist();
+    return {
+      message: { ...msg },
+      scoreGrants: this.getActiveGrantsForGroup(groupId).map((g) => ({ ...g })),
+    };
+  }
+
+  // ==================== SCORES (GROUP ADMIN OR APPROVED MEMBER ONLY) ====================
+
+  public awardWin(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    targetUserId: string,
+    deltaWins: number
+  ): ScoreEntry {
+    const group = this.requireGroupScoreEditor(actor, groupId);
+
+    if (!Number.isInteger(deltaWins) || deltaWins === 0 || Math.abs(deltaWins) > 50) {
+      throw new AppError('Variazione vittorie non valida.', 400);
+    }
+
+    const game = this.db.games.find((g) => g.id === gameId);
+    if (!game) {
+      throw new AppError('Gioco non trovato.', 404);
+    }
+    const targetUser = this.db.users.find((u) => u.id === targetUserId);
+    if (!targetUser || targetUser.role === 'admin' || !group.memberIds.includes(targetUserId)) {
+      throw new AppError('Giocatore non presente nel gruppo selezionato.', 404);
+    }
+
+    let entry = this.db.scores.find(
+      (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
+    );
+    const now = new Date().toISOString();
+
+    if (!entry) {
+      const wins = Math.max(0, deltaWins);
+      entry = {
+        id: crypto.randomUUID(),
+        groupId,
+        gameId,
+        userId: targetUserId,
+        wins,
+        points: wins * game.pointsPerWin,
+        updatedAt: now,
+      };
+      this.db.scores.push(entry);
+    } else {
+      const nextPoints = Math.max(0, entry.points + deltaWins * game.pointsPerWin);
+      const nextWins = Math.max(0, entry.wins + deltaWins);
+      entry.points = nextPoints;
+      entry.wins = nextPoints === 0 ? 0 : nextWins;
+      entry.updatedAt = now;
+    }
+
+    this.persist();
+    return { ...entry };
+  }
+
+  public setScoreManual(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    targetUserId: string,
+    points: number
+  ): ScoreEntry {
+    const group = this.requireGroupScoreEditor(actor, groupId);
+    const game = this.db.games.find((g) => g.id === gameId);
+    if (!game) {
+      throw new AppError('Gioco non trovato.', 404);
+    }
+    if (!Number.isInteger(points) || points < 0 || points > 1000000) {
+      throw new AppError(
+        'Il punteggio deve essere un numero intero maggiore o uguale a 0.',
+        400
+      );
+    }
+    const targetUser = this.db.users.find((u) => u.id === targetUserId);
+    if (!targetUser || targetUser.role === 'admin' || !group.memberIds.includes(targetUserId)) {
+      throw new AppError('Giocatore non presente nel gruppo selezionato.', 404);
+    }
+
+    let entry = this.db.scores.find(
+      (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
+    );
+    const now = new Date().toISOString();
+    const estimatedWins = Math.floor(points / game.pointsPerWin);
+
+    if (!entry) {
+      entry = {
+        id: crypto.randomUUID(),
+        groupId,
+        gameId,
+        userId: targetUserId,
+        wins: estimatedWins,
+        points,
+        updatedAt: now,
+      };
+      this.db.scores.push(entry);
+    } else {
+      entry.points = points;
+      entry.wins = estimatedWins;
+      entry.updatedAt = now;
+    }
+
+    this.persist();
+    return { ...entry };
+  }
+
+  // ==================== REACTIONS & COMMENTS ====================
+
+  public toggleReaction(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    targetUserId: string,
+    emoji: string
+  ): { added: boolean; reactions: ScoreReaction[] } {
+    const group = this.requireGroupMember(actor, groupId);
+    if (!group.memberIds.includes(targetUserId)) {
+      throw new AppError('Giocatore non trovato nel gruppo.', 404);
+    }
+    const cleanEmoji = emoji.trim();
+    if (!cleanEmoji || cleanEmoji.length > 8) {
+      throw new AppError('Reazione emoji non valida.', 400);
+    }
+
+    const existingIndex = this.db.reactions.findIndex(
+      (r) =>
+        r.groupId === groupId &&
+        r.gameId === gameId &&
+        r.targetUserId === targetUserId &&
+        r.userId === actor.id &&
+        r.emoji === cleanEmoji
+    );
+
+    let added = false;
+    if (existingIndex >= 0) {
+      this.db.reactions.splice(existingIndex, 1);
+    } else {
+      this.db.reactions.push({
+        id: crypto.randomUUID(),
+        groupId,
+        gameId,
+        targetUserId,
+        userId: actor.id,
+        userFullName: getDisplayName(actor),
+        emoji: cleanEmoji,
+        createdAt: new Date().toISOString(),
+      });
+      added = true;
+    }
+
+    this.persist();
+    return {
+      added,
+      reactions: this.db.reactions.filter((r) => r.groupId === groupId),
+    };
+  }
+
+  public addComment(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    targetUserId: string,
+    rawMessage: string
+  ): ScoreComment {
+    const group = this.requireGroupMember(actor, groupId);
+    if (!group.memberIds.includes(targetUserId)) {
+      throw new AppError('Giocatore non trovato nel gruppo.', 404);
+    }
+    const sanitized = sanitizePlainText(rawMessage, 400);
+    if (!sanitized.valid || !sanitized.text) {
+      throw new AppError(sanitized.error ?? 'Commento non valido.', 400);
+    }
+
+    const comment: ScoreComment = {
+      id: crypto.randomUUID(),
+      groupId,
+      gameId,
+      targetUserId,
+      userId: actor.id,
+      userFullName: getDisplayName(actor),
+      message: sanitized.text,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.db.comments.push(comment);
+    this.persist();
+    return { ...comment };
+  }
+
+  // ==================== TEXT-ONLY GROUP CHAT ====================
+
+  public sendChatMessage(
+    actor: User,
+    groupId: string,
+    rawMessage: string
+  ): ChatMessage {
+    this.requireGroupMember(actor, groupId);
+    const sanitized = sanitizePlainText(rawMessage, 1000);
+    if (!sanitized.valid || !sanitized.text) {
+      throw new AppError(sanitized.error ?? 'Messaggio non valido.', 400);
+    }
+
+    const message: ChatMessage = {
+      id: crypto.randomUUID(),
+      groupId,
+      userId: actor.id,
+      userFullName: getDisplayName(actor),
+      message: sanitized.text,
+      createdAt: new Date().toISOString(),
+      kind: 'text',
+    };
+
+    this.db.messages.push(message);
+    this.persist();
+    return { ...message };
+  }
+}

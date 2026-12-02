@@ -1,0 +1,17 @@
+{
+  "name": "LinkStory — LinkedIn PuzzleGames History",
+  "short_name": "LinkStory",
+  "description": "Classifiche, punteggi ponderati e chat di gruppo per i Puzzle Games di LinkedIn.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F9FAFC",
+  "theme_color": "#4A7CE0",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

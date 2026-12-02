@@ -1,0 +1,331 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '../src/App';
+import { LocalJsonStore } from '../server/store';
+import { resetRepositoryForTests, type LinkStoryRepository } from '../src/repositories';
+
+function createInProcessRepo(
+  store: LocalJsonStore,
+  onSubscribe?: (cb: () => void) => void
+): LinkStoryRepository {
+  return {
+    mode: 'local',
+    register: async (input) => store.register(input),
+    login: async (input) => store.login(input),
+    logout: async (token) => store.logout(token),
+    getMe: async (token) => store.authenticateToken(token),
+    adminCreateUser: async (token, input) =>
+      store.adminCreateUser(store.authenticateToken(token), input),
+    lookupUserByUsername: async (token, username) =>
+      store.lookupUserByUsername(store.authenticateToken(token), username),
+    searchUsers: async (token, query) =>
+      store.searchUsersByUsername(store.authenticateToken(token), query),
+    listGames: async (token) => {
+      store.authenticateToken(token);
+      return store.listGames();
+    },
+    createGame: async (token, input) =>
+      store.createGame(store.authenticateToken(token), input),
+    listGroups: async (token) => store.listGroups(store.authenticateToken(token)),
+    createGroup: async (token, input) =>
+      store.createGroup(store.authenticateToken(token), input),
+    inviteGroupMembers: async (token, groupId, usernames) =>
+      store.inviteGroupMembers(store.authenticateToken(token), groupId, usernames),
+    cancelGroupInvitation: async (token, groupId, invitationId) =>
+      store.cancelGroupInvitation(
+        store.authenticateToken(token),
+        groupId,
+        invitationId
+      ),
+    listMyInvitations: async (token) =>
+      store.listMyPendingInvitations(store.authenticateToken(token)),
+    respondGroupInvitation: async (token, invitationId, decision) =>
+      store.respondGroupInvitation(
+        store.authenticateToken(token),
+        invitationId,
+        decision
+      ),
+    removeGroupMember: async (token, groupId, targetUserId) =>
+      store.removeGroupMember(
+        store.authenticateToken(token),
+        groupId,
+        targetUserId
+      ),
+    leaveGroup: async (token, groupId) =>
+      store.leaveGroup(store.authenticateToken(token), groupId),
+    getGroupSnapshot: async (token, groupId) =>
+      store.getGroupSnapshot(store.authenticateToken(token), groupId),
+    requestScoreEditPermission: async (token, groupId, note) =>
+      store.requestScoreEditPermission(
+        store.authenticateToken(token),
+        groupId,
+        note
+      ),
+    respondScoreEditRequest: async (token, groupId, messageId, decision) => {
+      store.respondScoreEditRequest(
+        store.authenticateToken(token),
+        groupId,
+        messageId,
+        decision
+      );
+    },
+    awardWin: async (token, groupId, gameId, targetUserId, deltaWins) =>
+      store.awardWin(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        targetUserId,
+        deltaWins
+      ),
+    setScoreManual: async (token, groupId, gameId, targetUserId, points) =>
+      store.setScoreManual(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        targetUserId,
+        points
+      ),
+    toggleReaction: async (token, groupId, gameId, targetUserId, emoji) =>
+      store.toggleReaction(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        targetUserId,
+        emoji
+      ),
+    addComment: async (token, groupId, gameId, targetUserId, message) =>
+      store.addComment(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        targetUserId,
+        message
+      ),
+    sendChatMessage: async (token, groupId, message) =>
+      store.sendChatMessage(store.authenticateToken(token), groupId, message),
+    subscribeToUpdates: (_groupId, onChange) => {
+      onSubscribe?.(onChange);
+      return () => {};
+    },
+  };
+}
+
+describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e Fix Toggle', () => {
+  let tmpDir: string;
+  let store: LocalJsonStore;
+  let triggerLiveSync: (() => void) | null = null;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    triggerLiveSync = null;
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'linkstory-ui-'));
+    store = new LocalJsonStore(path.join(tmpDir, 'db.json'));
+    resetRepositoryForTests(
+      createInProcessRepo(store, (cb) => {
+        triggerLiveSync = cb;
+      })
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetRepositoryForTests();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('mostra la casella della posta accanto a Nome Cognome con gli inviti pendenti e permette di accettare l ingresso nel gruppo', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+
+    // Marco crea il gruppo invitando Elena: Elena riceve una richiesta pendente, non è ancora nel gruppo
+    store.createGroup(marco.user, {
+      name: 'Gruppo Ufficio',
+      memberUsernames: ['elena_n'],
+    });
+
+    render(<App />);
+
+    // Login come Elena
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'elena_n' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    // Elena vede Nome Cognome in alto e di fianco l'icona della posta con "1 in attesa"
+    const inboxButton = await screen.findByRole('button', {
+      name: /Casella inviti \(1 in attesa\)/i,
+    });
+    expect(screen.getByText('Elena Neri')).toBeInTheDocument();
+    expect(inboxButton).toBeInTheDocument();
+
+    // Prima di accettare, Elena non vede "Gruppo Ufficio" nei suoi gruppi
+    expect(
+      screen.getByText('Non fai ancora parte di nessun gruppo')
+    ).toBeInTheDocument();
+
+    // Apre la casella della posta e clicca "Accetta"
+    fireEvent.click(inboxButton);
+    expect(screen.getByText('Casella Inviti ai Gruppi')).toBeInTheDocument();
+    expect(screen.getByText('Gruppo Ufficio')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Accetta/i }));
+
+    // Ora Elena fa parte del gruppo attivo e il contatore inviti pendenti è scomparso
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Casella inviti' })
+      ).toBeInTheDocument();
+      expect(screen.getAllByText('Gruppo Ufficio').length).toBeGreaterThan(0);
+    });
+  });
+
+  it('apre il pop-up esplicativo sotto il login, nasconde i pulsanti Admin agli utenti e mantiene stabili i toggle parziali dopo il polling', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Ufficio',
+      memberUsernames: ['elena_n'],
+    });
+    store.respondGroupInvitation(
+      elena.user,
+      store.listMyPendingInvitations(elena.user)[0].id,
+      'accept'
+    );
+
+    store.awardWin(marco.user, group.id, 'game-sumbreak', marco.user.id, 1);
+    store.awardWin(marco.user, group.id, 'game-queens', marco.user.id, 2);
+    store.awardWin(marco.user, group.id, 'game-patches', marco.user.id, 1);
+    store.awardWin(marco.user, group.id, 'game-zip', elena.user.id, 1);
+
+    render(<App />);
+
+    // 1. Pop-up sotto il form di login
+    fireEvent.click(
+      screen.getByRole('button', { name: /Come funziona LinkStory\?/i })
+    );
+    expect(
+      screen.getByText('Come funziona LinkStory in breve')
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Tutto chiaro!/i }));
+
+    // 2. Login come Marco
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Marco Rossi').length).toBeGreaterThan(0);
+    });
+
+    // 3. Pulsanti Admin assenti per utenti normali
+    expect(
+      screen.queryByRole('button', { name: /Aggiungi Gioco/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Aggiungi Utente/i })
+    ).not.toBeInTheDocument();
+
+    // 4. Disattiva 2 giochi e verifica stabilità durante il polling
+    await waitFor(() => {
+      expect(screen.getAllByText('7 pt').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('switch', { name: /Queens/i }));
+    fireEvent.click(screen.getByRole('switch', { name: /Patches/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('7 pt')).not.toBeInTheDocument();
+      expect(screen.getAllByText('1 pt').length).toBeGreaterThan(0);
+    });
+
+    await act(async () => {
+      triggerLiveSync?.();
+    });
+    await act(async () => {
+      triggerLiveSync?.();
+    });
+
+    expect(screen.getByRole('switch', { name: /Queens/i })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
+    expect(screen.getByRole('switch', { name: /Patches/i })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
+    expect(screen.queryByText('7 pt')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Seleziona tutto/i }));
+    await waitFor(() => {
+      expect(screen.getAllByText('7 pt').length).toBeGreaterThan(0);
+    });
+  });
+
+  it('mostra i pulsanti Aggiungi Gioco e Aggiungi Utente solo all Admin di sistema e nasconde i gruppi degli utenti', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    store.createGroup(marco.user, {
+      name: 'Gruppo Privato Marco',
+      memberUsernames: [],
+    });
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'Admin' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: '689951' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Pannello Amministratore di Sistema')
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.getAllByRole('button', { name: /Aggiungi Gioco/i }).length
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole('button', { name: /Aggiungi Utente/i }).length
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Gruppo Privato Marco')).not.toBeInTheDocument();
+  });
+});

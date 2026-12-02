@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    background-color: #F9FAFC;
+    color: #1E2433;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+}
+
+/* Scrollbar discreta compatibile con Chrome, Safari e Firefox */
+.ls-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+
+.ls-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ls-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ls-scroll::-webkit-scrollbar-thumb {
+  background-color: #CBD5E1;
+  border-radius: 9999px;
+}
+
+.ls-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #94A3B8;
+}

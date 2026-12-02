@@ -1,0 +1,151 @@
+export type UserRole = 'admin' | 'user';
+
+export interface User {
+  id: string;
+  firstName: string;
+  lastName: string;
+  username: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface Game {
+  id: string;
+  slug: string;
+  name: string;
+  pointsPerWin: number;
+  iconUrl: string;
+  accentColor: string;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  /** ID dell'utente creatore e Amministratore del gruppo */
+  createdBy: string;
+  createdAt: string;
+  memberIds: string[];
+  members: User[];
+}
+
+export interface ScoreEntry {
+  id: string;
+  groupId: string;
+  gameId: string;
+  userId: string;
+  wins: number;
+  points: number;
+  updatedAt: string;
+}
+
+export interface ScoreReaction {
+  id: string;
+  groupId: string;
+  /** Game UUID or 'overall' for Classifica Generale */
+  gameId: string;
+  targetUserId: string;
+  userId: string;
+  userFullName: string;
+  emoji: string;
+  createdAt: string;
+}
+
+export interface ScoreComment {
+  id: string;
+  groupId: string;
+  /** Game UUID or 'overall' for Classifica Generale */
+  gameId: string;
+  targetUserId: string;
+  userId: string;
+  userFullName: string;
+  message: string;
+  createdAt: string;
+}
+
+export type ChatMessageKind = 'text' | 'score_request';
+export type ScoreRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+
+export interface ChatMessage {
+  id: string;
+  groupId: string;
+  userId: string;
+  userFullName: string;
+  message: string;
+  createdAt: string;
+  kind?: ChatMessageKind;
+  requestStatus?: ScoreRequestStatus;
+  approvedUntil?: string;
+}
+
+export interface ScoreEditGrant {
+  groupId: string;
+  userId: string;
+  grantedBy: string;
+  expiresAt: string;
+}
+
+export type GroupInvitationStatus = 'pending' | 'accepted' | 'declined';
+
+export interface GroupInvitation {
+  id: string;
+  groupId: string;
+  groupName: string;
+  invitedByUserId: string;
+  invitedByFullName: string;
+  invitedByUsername: string;
+  inviteeUserId: string;
+  inviteeFullName: string;
+  inviteeUsername: string;
+  status: GroupInvitationStatus;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  token: string;
+  user: User;
+}
+
+export interface GroupSnapshot {
+  group: Group;
+  scores: ScoreEntry[];
+  reactions: ScoreReaction[];
+  comments: ScoreComment[];
+  messages: ChatMessage[];
+  scoreGrants: ScoreEditGrant[];
+  pendingGroupInvitations: GroupInvitation[];
+}
+
+export interface LeaderboardRow {
+  user: User;
+  fullName: string;
+  points: number;
+  wins: number;
+  rank: number;
+  barWidthPercent: number;
+}
+
+export interface CreateGameInput {
+  name: string;
+  pointsPerWin: number;
+  iconUrl: string;
+  accentColor: string;
+}
+
+export interface RegisterInput {
+  firstName: string;
+  lastName: string;
+  username: string;
+  password: string;
+}
+
+export interface LoginInput {
+  username: string;
+  password: string;
+}
+
+export interface CreateGroupInput {
+  name: string;
+  memberUsernames: string[];
+}
