@@ -47,6 +47,7 @@ interface StoredGroup {
   id: string;
   name: string;
   createdBy: string;
+  adminIds: string[];
   createdAt: string;
   memberIds: string[];
 }
@@ -141,12 +142,18 @@ export class LocalJsonStore {
         parsed.sessions = parsed.sessions ?? [];
         parsed.groups = (parsed.groups ?? [])
           .filter((g) => Array.isArray(g.memberIds) && g.memberIds.length > 0)
-          .map((g) => ({
-            ...g,
-            createdBy: g.memberIds.includes(g.createdBy)
+          .map((g) => {
+            const validCreatedBy = g.memberIds.includes(g.createdBy)
               ? g.createdBy
-              : g.memberIds[0],
-          }));
+              : g.memberIds[0];
+            const rawAdmins = Array.isArray(g.adminIds) ? g.adminIds : [validCreatedBy];
+            const validAdmins = rawAdmins.filter((id) => g.memberIds.includes(id));
+            return {
+              ...g,
+              createdBy: validCreatedBy,
+              adminIds: validAdmins.length > 0 ? validAdmins : [validCreatedBy],
+            };
+          });
         parsed.invitations = parsed.invitations ?? [];
         parsed.scores = parsed.scores ?? [];
         parsed.reactions = parsed.reactions ?? [];
@@ -195,6 +202,7 @@ export class LocalJsonStore {
       id: g.id,
       name: g.name,
       createdBy: g.createdBy,
+      adminIds: [...g.adminIds],
       createdAt: g.createdAt,
       memberIds: [...g.memberIds],
       members,
@@ -254,11 +262,15 @@ export class LocalJsonStore {
     return group;
   }
 
+  private isGroupAdmin(group: StoredGroup, userId: string): boolean {
+    return group.adminIds.includes(userId);
+  }
+
   private requireGroupAdmin(user: User, groupId: string): StoredGroup {
     const group = this.requireGroupMember(user, groupId);
-    if (group.createdBy !== user.id) {
+    if (!this.isGroupAdmin(group, user.id)) {
       throw new AppError(
-        "Azione non consentita: solo l'amministratore del gruppo può eseguire questa operazione.",
+        "Azione non consentita: solo un amministratore del gruppo può eseguire questa operazione.",
         403
       );
     }
@@ -273,7 +285,7 @@ export class LocalJsonStore {
 
   private requireGroupScoreEditor(user: User, groupId: string, nowMs = Date.now()): StoredGroup {
     const group = this.requireGroupMember(user, groupId);
-    if (group.createdBy === user.id) {
+    if (this.isGroupAdmin(group, user.id)) {
       return group;
     }
     const hasValidGrant = this.getActiveGrantsForGroup(groupId, nowMs).some(
@@ -582,6 +594,7 @@ export class LocalJsonStore {
       id: crypto.randomUUID(),
       name,
       createdBy: actor.id,
+      adminIds: [actor.id],
       createdAt: new Date().toISOString(),
       memberIds: [actor.id],
     };
@@ -592,6 +605,50 @@ export class LocalJsonStore {
     }
     this.persist();
     return this.hydrateGroup(storedGroup);
+  }
+
+  public renameGroup(actor: User, groupId: string, newName: string): Group {
+    const group = this.requireGroupAdmin(actor, groupId);
+    const cleanName = newName.trim();
+    if (!cleanName || cleanName.length > 60) {
+      throw new AppError(
+        'Inserisci un nome valido per il gruppo (max 60 caratteri).',
+        400
+      );
+    }
+    group.name = cleanName;
+    this.persist();
+    return this.hydrateGroup(group);
+  }
+
+  public promoteGroupAdmin(
+    actor: User,
+    groupId: string,
+    targetUserId: string
+  ): Group {
+    const group = this.requireGroupAdmin(actor, groupId);
+    if (!group.memberIds.includes(targetUserId)) {
+      throw new AppError('Questo utente non fa parte del gruppo.', 404);
+    }
+    if (!group.adminIds.includes(targetUserId)) {
+      group.adminIds.push(targetUserId);
+    }
+    // Rimuove eventuali permessi temporanei o richieste pendenti ora superflui
+    this.db.scoreGrants = this.db.scoreGrants.filter(
+      (g) => !(g.groupId === groupId && g.userId === targetUserId)
+    );
+    for (const msg of this.db.messages) {
+      if (
+        msg.groupId === groupId &&
+        msg.userId === targetUserId &&
+        msg.kind === 'score_request' &&
+        msg.requestStatus === 'pending'
+      ) {
+        msg.requestStatus = 'approved';
+      }
+    }
+    this.persist();
+    return this.hydrateGroup(group);
   }
 
   /**
@@ -707,11 +764,18 @@ export class LocalJsonStore {
         400
       );
     }
+    if (targetUserId === group.createdBy) {
+      throw new AppError(
+        'Non è possibile rimuovere il fondatore del gruppo.',
+        403
+      );
+    }
     if (!group.memberIds.includes(targetUserId)) {
       throw new AppError('Questo utente non fa parte del gruppo.', 404);
     }
 
     group.memberIds = group.memberIds.filter((id) => id !== targetUserId);
+    group.adminIds = group.adminIds.filter((id) => id !== targetUserId);
     this.db.scores = this.db.scores.filter(
       (s) => !(s.groupId === groupId && s.userId === targetUserId)
     );
@@ -736,6 +800,7 @@ export class LocalJsonStore {
   public leaveGroup(actor: User, groupId: string): void {
     const group = this.requireGroupMember(actor, groupId);
     group.memberIds = group.memberIds.filter((id) => id !== actor.id);
+    group.adminIds = group.adminIds.filter((id) => id !== actor.id);
     this.db.scoreGrants = this.db.scoreGrants.filter(
       (g) => !(g.groupId === groupId && g.userId === actor.id)
     );
@@ -748,8 +813,13 @@ export class LocalJsonStore {
       this.db.comments = this.db.comments.filter((c) => c.groupId !== groupId);
       this.db.messages = this.db.messages.filter((m) => m.groupId !== groupId);
       this.db.scoreGrants = this.db.scoreGrants.filter((g) => g.groupId !== groupId);
-    } else if (group.createdBy === actor.id) {
-      group.createdBy = group.memberIds[0];
+    } else {
+      if (group.adminIds.length === 0) {
+        group.adminIds = [group.memberIds[0]];
+      }
+      if (group.createdBy === actor.id) {
+        group.createdBy = group.adminIds[0];
+      }
     }
 
     this.persist();
@@ -761,14 +831,13 @@ export class LocalJsonStore {
     const nowMs = Date.now();
     const activeGrants = this.getActiveGrantsForGroup(groupId, nowMs);
 
-    const pendingGroupInvitations =
-      group.createdBy === actor.id
-        ? this.db.invitations
-            .filter((i) => i.groupId === groupId && i.status === 'pending')
-            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-            .map((i) => this.hydrateInvitation(i))
-            .filter((i): i is GroupInvitation => Boolean(i))
-        : [];
+    const pendingGroupInvitations = this.isGroupAdmin(group, actor.id)
+      ? this.db.invitations
+          .filter((i) => i.groupId === groupId && i.status === 'pending')
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .map((i) => this.hydrateInvitation(i))
+          .filter((i): i is GroupInvitation => Boolean(i))
+      : [];
 
     return {
       group: hydrated,
@@ -799,9 +868,9 @@ export class LocalJsonStore {
     optionalNote = ''
   ): ChatMessage {
     const group = this.requireGroupMember(actor, groupId);
-    if (group.createdBy === actor.id) {
+    if (this.isGroupAdmin(group, actor.id)) {
       throw new AppError(
-        "Sei già l'amministratore del gruppo: puoi modificare i punteggi direttamente.",
+        "Sei già amministratore del gruppo: puoi modificare i punteggi direttamente.",
         400
       );
     }

@@ -9,9 +9,9 @@ Web App leggera, responsive e accessibile tramite link da qualsiasi dispositivo 
 * **Auth Gate & Guida Rapida al Login:** schermata iniziale riservata (**Accedi** / **Registrati**) con validazione rigorosa di username/password e pop-up esplicativo **`Come funziona LinkStory?`** subito sotto il form.
 * **Privacy Totale dei Gruppi:** nessuno può vedere gruppi di cui non fa parte — **nemmeno l'Admin di sistema** vede i gruppi, le classifiche o le chat degli utenti.
 * **Ruolo Amministratore del Gruppo, Casella Posta Inviti & Gestione Membri:**
-  * Qualsiasi utente registrato può creare un gruppo diventandone l'**Amministratore del gruppo**.
+  * Qualsiasi utente registrato può creare un gruppo diventandone **Amministratore del gruppo**.
   * **Nessuna aggiunta diretta forzata:** quando si invitano altri utenti tramite username (sia in creazione gruppo che in seguito), gli invitati ricevono una richiesta pendente nella **casella della posta** (icona posta in alto di fianco a `Nome Cognome`) che possono **Accettare** o **Rifiutare**.
-  * L'amministratore del gruppo può inviare nuovi inviti, annullare inviti pendenti e **rimuovere partecipanti** in qualsiasi momento, oltre ad aggiornare i punteggi giornalieri.
+  * Gli amministratori del gruppo possono **rinominare il gruppo**, **nominare altri membri come co-amministratori**, inviare o annullare inviti, **rimuovere partecipanti** e aggiornare direttamente i punteggi giornalieri (senza mai vedere il pulsante di richiesta modifica punteggi riservato ai soli membri non-amministratori).
 * **Permesso Temporaneo Modifica Punteggi via Chat:**
   * I membri non-amministratori del gruppo possono inviare con un clic una **richiesta nella chat del gruppo**.
   * Quando l'amministratore del gruppo la approva in chat, il membro ottiene per **15 minuti** (o fino a revoca) il permesso temporaneo di aggiornare i punteggi, mentre ogni altra azione riservata (rimozione/aggiunta membri, approvazione richieste, creazione giochi/utenti globali) rimane rigorosamente bloccata lato UI e server/DB.

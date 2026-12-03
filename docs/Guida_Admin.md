@@ -15,7 +15,7 @@ All'inizializzazione del sistema viene creato automaticamente l'account Amminist
 * **Privacy totale sui gruppi:** l'account `Admin` **NON vede e NON può accedere** a nessun gruppo creato dagli utenti, né alle loro classifiche, podi o chat.
 * **Esclusione dalle classifiche:** l'account `Admin` non partecipa ai gruppi e non compare mai nei punteggi.
 * **Pulsanti esclusivi `Admin`:** i pulsanti **`+ Aggiungi Gioco`** e **`+ Aggiungi Utente`** sono visibili **esclusivamente** effettuando il login come `Admin` (sono completamente nascosti a tutti gli altri utenti e protetti anche lato server/database).
-* **Chi aggiorna i punteggi nei gruppi?** Poiché l'`Admin` di sistema non vede i gruppi, ogni gruppo è gestito in autonomia dal proprio **Amministratore del gruppo** (l'utente che lo ha creato), il quale può aggiornare i punteggi giornalieri oppure approvare in chat una richiesta temporanea (15 minuti) inviata da un altro membro del gruppo.
+* **Chi aggiorna i punteggi nei gruppi?** Poiché l'`Admin` di sistema non vede i gruppi, ogni gruppo è gestito in autonomia dai propri **Amministratori del gruppo** (il creatore più eventuali altri membri da lui nominati), i quali possono rinominare il gruppo, aggiornare direttamente i punteggi giornalieri oppure approvare in chat una richiesta temporanea (15 minuti) inviata da un membro non-amministratore.
 
 ---
 

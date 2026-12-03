@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -6,6 +6,7 @@ import {
   Crown,
   Inbox,
   Mail,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -14,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from './Modal';
-import { QUEENS_PALETTE, getDisplayName } from '../lib/constants';
+import { QUEENS_PALETTE, getDisplayName, isGroupAdminUser } from '../lib/constants';
 import {
   validatePointsPerWin,
   validateRegistrationInput,
@@ -674,7 +675,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 };
 
 /* ============================================================================
- * 4. MODALE GESTIONE PARTECIPANTI E INVITI DEL GRUPPO
+ * 4. MODALE GESTIONE GRUPPO, RINOMINA, CO-ADMIN E PARTECIPANTI
  * ========================================================================== */
 interface ManageGroupMembersModalProps {
   open: boolean;
@@ -684,6 +685,8 @@ interface ManageGroupMembersModalProps {
   currentUser: User;
   onLookupUsername: (username: string) => Promise<User | null>;
   onSearchUsers: (query: string) => Promise<User[]>;
+  onRenameGroup: (groupId: string, newName: string) => Promise<void>;
+  onPromoteAdmin: (groupId: string, targetUserId: string) => Promise<void>;
   onInviteMembers: (groupId: string, usernames: string[]) => Promise<void>;
   onCancelInvitation: (groupId: string, invitationId: string) => Promise<void>;
   onRemoveMember: (groupId: string, targetUserId: string) => Promise<void>;
@@ -697,19 +700,68 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
   currentUser,
   onLookupUsername,
   onSearchUsers,
+  onRenameGroup,
+  onPromoteAdmin,
   onInviteMembers,
   onCancelInvitation,
   onRemoveMember,
 }) => {
+  const [groupNameInput, setGroupNameInput] = useState('');
   const [usernameInput, setUsernameInput] = useState('');
   const [suggestions, setSuggestions] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (group && open) {
+      setGroupNameInput(group.name);
+      setError(null);
+    }
+  }, [group?.id, group?.name, open]);
+
   if (!group) return null;
 
-  const isGroupAdmin = group.createdBy === currentUser.id;
+  const isGroupAdmin = isGroupAdminUser(group, currentUser.id);
   const pendingUserIds = new Set(pendingInvitations.map((i) => i.inviteeUserId));
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = groupNameInput.trim();
+    if (!clean) {
+      setError('Inserisci un nome valido per il gruppo.');
+      return;
+    }
+    if (clean === group.name) return;
+    setError(null);
+    setBusyId('renaming');
+    try {
+      await onRenameGroup(group.id, clean);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Impossibile rinominare il gruppo.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePromote = async (targetUserId: string) => {
+    setError(null);
+    setBusyId(`promote-${targetUserId}`);
+    try {
+      await onPromoteAdmin(group.id, targetUserId);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Impossibile nominare amministratore.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleQueryChange = async (value: string) => {
     setUsernameInput(value);
@@ -797,10 +849,10 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     <Modal
       open={open}
       onClose={onClose}
-      title={`Partecipanti · ${group.name}`}
+      title={isGroupAdmin ? `Gestisci · ${group.name}` : `Partecipanti · ${group.name}`}
       subtitle={
         isGroupAdmin
-          ? "Invia richieste di invito nella casella posta degli amici o gestisci i partecipanti attuali."
+          ? 'Rinomina il gruppo, invia inviti, nomina altri amministratori o rimuovi partecipanti.'
           : 'Elenco dei giocatori iscritti a questo gruppo.'
       }
       maxWidthClass="max-w-lg"
@@ -811,6 +863,44 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
+        )}
+
+        {/* Rinomina gruppo (solo Amministratori del gruppo) */}
+        {isGroupAdmin && (
+          <form
+            onSubmit={(e) => void handleRenameSubmit(e)}
+            className="rounded-xl border border-queens-border bg-queens-canvas/75 p-3"
+          >
+            <label
+              htmlFor="manage-group-rename"
+              className="mb-1.5 block text-xs font-bold text-queens-ink"
+            >
+              Nome del gruppo
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="manage-group-rename"
+                type="text"
+                maxLength={60}
+                value={groupNameInput}
+                onChange={(e) => setGroupNameInput(e.target.value)}
+                placeholder="Nuovo nome del gruppo..."
+                className="flex-1 rounded-xl border border-queens-border bg-white px-3 py-2 text-xs font-semibold text-queens-ink outline-none focus:border-queens-skyDeep"
+              />
+              <button
+                type="submit"
+                disabled={
+                  busyId === 'renaming' ||
+                  !groupNameInput.trim() ||
+                  groupNameInput.trim() === group.name
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3.5 py-2 text-xs font-bold text-queens-sageDeep transition hover:bg-queens-sage/50 disabled:opacity-45"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Rinomina</span>
+              </button>
+            </div>
+          </form>
         )}
 
         {/* Invio inviti (solo Amministratore del gruppo) */}
@@ -918,12 +1008,13 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
           </p>
           <div className="max-h-60 space-y-2 overflow-y-auto ls-scroll pr-1">
             {group.members.map((member) => {
-              const memberIsAdmin = member.id === group.createdBy;
+              const memberIsAdmin = isGroupAdminUser(group, member.id);
+              const memberIsFounder = member.id === group.createdBy;
               const isMe = member.id === currentUser.id;
               return (
                 <div
                   key={member.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-queens-border bg-queens-canvas/70 px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-queens-border bg-queens-canvas/70 px-3 py-2"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -945,17 +1036,33 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                     <p className="text-[11px] text-queens-muted">@{member.username}</p>
                   </div>
 
-                  {isGroupAdmin && !memberIsAdmin && (
-                    <button
-                      type="button"
-                      disabled={busyId === member.id}
-                      onClick={() => void handleRemove(member.id)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/40 bg-queens-coralSoft px-2.5 py-1 text-xs font-semibold text-queens-coralDeep transition hover:bg-queens-coral/25 disabled:opacity-50"
-                      title={`Rimuovi ${getDisplayName(member)} dal gruppo`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Rimuovi</span>
-                    </button>
+                  {isGroupAdmin && !isMe && (
+                    <div className="flex items-center gap-1.5">
+                      {!memberIsAdmin && (
+                        <button
+                          type="button"
+                          disabled={busyId === `promote-${member.id}`}
+                          onClick={() => void handlePromote(member.id)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                          title={`Nomina ${getDisplayName(member)} amministratore del gruppo`}
+                        >
+                          <Crown className="h-3 w-3" />
+                          <span>Nomina Admin</span>
+                        </button>
+                      )}
+                      {!memberIsFounder && (
+                        <button
+                          type="button"
+                          disabled={busyId === member.id}
+                          onClick={() => void handleRemove(member.id)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/40 bg-queens-coralSoft px-2.5 py-1 text-xs font-semibold text-queens-coralDeep transition hover:bg-queens-coral/25 disabled:opacity-50"
+                          title={`Rimuovi ${getDisplayName(member)} dal gruppo`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Rimuovi</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );

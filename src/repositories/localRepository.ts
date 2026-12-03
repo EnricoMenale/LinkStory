@@ -126,6 +126,38 @@ export class LocalApiRepository implements LinkStoryRepository {
     return res.group;
   }
 
+  async renameGroup(
+    token: string,
+    groupId: string,
+    name: string
+  ): Promise<Group> {
+    const res = await apiRequest<{ group: Group }>(
+      `/api/groups/${encodeURIComponent(groupId)}`,
+      {
+        method: 'PATCH',
+        token,
+        body: { name },
+      }
+    );
+    return res.group;
+  }
+
+  async promoteGroupAdmin(
+    token: string,
+    groupId: string,
+    targetUserId: string
+  ): Promise<Group> {
+    const res = await apiRequest<{ group: Group }>(
+      `/api/groups/${encodeURIComponent(groupId)}/admins`,
+      {
+        method: 'POST',
+        token,
+        body: { targetUserId },
+      }
+    );
+    return res.group;
+  }
+
   async inviteGroupMembers(
     token: string,
     groupId: string,

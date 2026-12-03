@@ -27,6 +27,7 @@ import {
   InvitationsInboxModal,
   ManageGroupMembersModal,
 } from './components/AdminModals';
+import { isGroupAdminUser } from './lib/constants';
 import { computeLeaderboard } from './lib/scoring';
 import { getRepository } from './repositories';
 import type {
@@ -328,6 +329,25 @@ export function App() {
     showToast('Invito inviato nella casella posta del giocatore!');
   };
 
+  const handleRenameGroup = async (groupId: string, newName: string) => {
+    if (!token) return;
+    await repo.renameGroup(token, groupId, newName);
+    await refreshCoreData();
+    await refreshSnapshot();
+    showToast(`Gruppo rinominato in "${newName}"!`);
+  };
+
+  const handlePromoteGroupAdmin = async (
+    groupId: string,
+    targetUserId: string
+  ) => {
+    if (!token) return;
+    await repo.promoteGroupAdmin(token, groupId, targetUserId);
+    await refreshCoreData();
+    await refreshSnapshot();
+    showToast('Nuovo amministratore del gruppo nominato!');
+  };
+
   const handleCancelGroupInvitation = async (
     groupId: string,
     invitationId: string
@@ -461,10 +481,7 @@ export function App() {
   );
 
   const isGroupAdmin = useMemo(
-    () =>
-      Boolean(currentUser) &&
-      Boolean(activeGroup) &&
-      activeGroup?.createdBy === currentUser?.id,
+    () => isGroupAdminUser(activeGroup, currentUser?.id),
     [currentUser, activeGroup]
   );
 
@@ -538,6 +555,7 @@ export function App() {
         activeGroup={activeGroup}
         pendingInvitationsCount={myInvitations.length}
         onOpenInvitationsClick={() => setInvitationsOpen(true)}
+        onManageGroupClick={() => setManageMembersOpen(true)}
         onAddGameClick={handleAddGameClick}
         onAddUserClick={handleAddUserClick}
         onLogout={() => void handleLogout()}
@@ -835,7 +853,7 @@ export function App() {
                         rows={leaderboardRows}
                         activeGame={activeGame}
                         currentUser={currentUser}
-                        groupAdminId={activeGroup.createdBy}
+                        groupAdminIds={activeGroup.adminIds}
                         canEditScores={canEditActiveGroupScores}
                         reactions={snapshot?.reactions ?? []}
                         comments={snapshot?.comments ?? []}
@@ -909,6 +927,8 @@ export function App() {
         currentUser={currentUser}
         onLookupUsername={(u) => repo.lookupUserByUsername(token, u)}
         onSearchUsers={(q) => repo.searchUsers(token, q)}
+        onRenameGroup={handleRenameGroup}
+        onPromoteAdmin={handlePromoteGroupAdmin}
         onInviteMembers={handleInviteMembersToGroup}
         onCancelInvitation={handleCancelGroupInvitation}
         onRemoveMember={handleRemoveMemberFromGroup}

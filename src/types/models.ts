@@ -23,8 +23,10 @@ export interface Game {
 export interface Group {
   id: string;
   name: string;
-  /** ID dell'utente creatore e Amministratore del gruppo */
+  /** ID dell'utente fondatore del gruppo */
   createdBy: string;
+  /** Lista degli ID di tutti gli amministratori del gruppo */
+  adminIds: string[];
   createdAt: string;
   memberIds: string[];
   members: User[];

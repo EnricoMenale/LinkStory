@@ -108,6 +108,30 @@ export class SupabaseRepository implements LinkStoryRepository {
     });
   }
 
+  async renameGroup(
+    token: string,
+    groupId: string,
+    name: string
+  ): Promise<Group> {
+    return this.rpc<Group>('ls_rename_group', {
+      p_token: token,
+      p_group_id: groupId,
+      p_name: name,
+    });
+  }
+
+  async promoteGroupAdmin(
+    token: string,
+    groupId: string,
+    targetUserId: string
+  ): Promise<Group> {
+    return this.rpc<Group>('ls_promote_group_admin', {
+      p_token: token,
+      p_group_id: groupId,
+      p_target_user_id: targetUserId,
+    });
+  }
+
   async inviteGroupMembers(
     token: string,
     groupId: string,
@@ -285,6 +309,11 @@ export class SupabaseRepository implements LinkStoryRepository {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'games' },
+        () => onChange()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'groups' },
         () => onChange()
       )
       .on(

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Crown, LogOut, Mail, Plus, ShieldCheck, Users } from 'lucide-react';
+import { Crown, LogOut, Mail, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
 import { LinkStoryLogo } from './LinkStoryLogo';
-import { getDisplayName } from '../lib/constants';
+import { getDisplayName, isGroupAdminUser } from '../lib/constants';
 import { getPlayableMembers } from '../lib/scoring';
 import type { Group, User } from '../types/models';
 
@@ -10,6 +10,7 @@ interface HeaderProps {
   activeGroup: Group | null;
   pendingInvitationsCount: number;
   onOpenInvitationsClick: () => void;
+  onManageGroupClick: () => void;
   onAddGameClick: () => void;
   onAddUserClick: () => void;
   onLogout: () => void;
@@ -20,6 +21,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeGroup,
   pendingInvitationsCount,
   onOpenInvitationsClick,
+  onManageGroupClick,
   onAddGameClick,
   onAddUserClick,
   onLogout,
@@ -28,8 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   const playableCount = activeGroup
     ? getPlayableMembers(activeGroup.members).length
     : 0;
-  const isGroupAdmin =
-    Boolean(activeGroup) && activeGroup?.createdBy === currentUser.id;
+  const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
 
   return (
     <header className="sticky top-0 z-30 border-b border-queens-border bg-white/95 backdrop-blur-sm">
@@ -62,10 +63,21 @@ export const Header: React.FC<HeaderProps> = ({
                 {playableCount} {playableCount === 1 ? 'giocatore' : 'giocatori'}
               </span>
               {isGroupAdmin && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-300">
-                  <Crown className="h-3 w-3" />
-                  Admin gruppo
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-300">
+                    <Crown className="h-3 w-3" />
+                    Admin gruppo
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onManageGroupClick}
+                    title="Rinomina o gestisci il gruppo"
+                    aria-label="Rinomina o gestisci il gruppo"
+                    className="rounded-full bg-white/90 p-1 text-queens-skyDeep border border-queens-sky/50 transition hover:bg-white"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </>
               )}
             </div>
           ) : (

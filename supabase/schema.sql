@@ -64,9 +64,17 @@ CREATE TABLE IF NOT EXISTS public.groups (
 CREATE TABLE IF NOT EXISTS public.group_members (
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (group_id, user_id)
 );
+
+-- Migrazione idempotente per gruppi già esistenti su Supabase:
+ALTER TABLE public.group_members ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE public.group_members gm
+SET is_admin = TRUE
+FROM public.groups g
+WHERE gm.group_id = g.id AND gm.user_id = g.created_by AND gm.is_admin = FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON public.group_members (user_id);
 
@@ -203,7 +211,7 @@ CREATE OR REPLACE FUNCTION public._ls_resolve_session(p_token TEXT)
 RETURNS public.users
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_user public.users;
@@ -232,7 +240,7 @@ CREATE OR REPLACE FUNCTION public._ls_require_group_member(
 RETURNS public.groups
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_group public.groups;
@@ -253,6 +261,27 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public._ls_is_group_admin(
+  p_group_id UUID,
+  p_user_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+BEGIN
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.group_members gm
+    JOIN public.groups g ON g.id = gm.group_id
+    WHERE gm.group_id = p_group_id
+      AND gm.user_id = p_user_id
+      AND (gm.is_admin = TRUE OR g.created_by = p_user_id)
+  );
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public._ls_require_score_editor(
   p_actor public.users,
   p_group_id UUID
@@ -260,12 +289,12 @@ CREATE OR REPLACE FUNCTION public._ls_require_score_editor(
 RETURNS public.groups
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_group public.groups := public._ls_require_group_member(p_actor, p_group_id);
 BEGIN
-  IF v_group.created_by = p_actor.id THEN
+  IF public._ls_is_group_admin(p_group_id, p_actor.id) THEN
     RETURN v_group;
   END IF;
 
@@ -349,7 +378,7 @@ CREATE OR REPLACE FUNCTION public.ls_register(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_first TEXT := trim(COALESCE(p_first_name, ''));
@@ -401,7 +430,7 @@ CREATE OR REPLACE FUNCTION public.ls_login(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_user public.users;
@@ -445,7 +474,7 @@ CREATE OR REPLACE FUNCTION public.ls_logout(p_token TEXT)
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 BEGIN
   DELETE FROM public.user_sessions WHERE token = p_token;
@@ -456,7 +485,7 @@ CREATE OR REPLACE FUNCTION public.ls_me(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_user public.users := public._ls_resolve_session(p_token);
@@ -482,7 +511,7 @@ CREATE OR REPLACE FUNCTION public.ls_admin_create_user(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -529,7 +558,7 @@ CREATE OR REPLACE FUNCTION public.ls_lookup_user(p_token TEXT, p_username TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -558,7 +587,7 @@ CREATE OR REPLACE FUNCTION public.ls_search_users(p_token TEXT, p_query TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -602,7 +631,7 @@ CREATE OR REPLACE FUNCTION public.ls_list_games(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -638,7 +667,7 @@ CREATE OR REPLACE FUNCTION public.ls_create_game(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -698,7 +727,7 @@ CREATE OR REPLACE FUNCTION public.ls_list_groups(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -714,6 +743,14 @@ BEGIN
           'id', g.id,
           'name', g.name,
           'createdBy', g.created_by,
+          'adminIds', COALESCE(
+            (
+              SELECT jsonb_agg(gm.user_id ORDER BY gm.joined_at ASC)
+              FROM public.group_members gm
+              WHERE gm.group_id = g.id AND (gm.is_admin = TRUE OR gm.user_id = g.created_by)
+            ),
+            jsonb_build_array(g.created_by)
+          ),
           'createdAt', g.created_at,
           'memberIds', COALESCE(
             (SELECT jsonb_agg(gm.user_id ORDER BY gm.joined_at ASC) FROM public.group_members gm WHERE gm.group_id = g.id),
@@ -758,7 +795,7 @@ CREATE OR REPLACE FUNCTION public.ls_create_group(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -794,10 +831,10 @@ BEGIN
   VALUES (v_name, v_actor.id)
   RETURNING * INTO v_group;
 
-  -- Solo il creatore entra immediatamente nel gruppo; gli altri ricevono invito pendente
-  INSERT INTO public.group_members (group_id, user_id)
-  VALUES (v_group.id, v_actor.id)
-  ON CONFLICT DO NOTHING;
+  -- Solo il creatore entra immediatamente nel gruppo come amministratore; gli altri ricevono invito pendente
+  INSERT INTO public.group_members (group_id, user_id, is_admin)
+  VALUES (v_group.id, v_actor.id, TRUE)
+  ON CONFLICT (group_id, user_id) DO UPDATE SET is_admin = TRUE;
 
   IF p_member_usernames IS NOT NULL THEN
     FOREACH v_uname IN ARRAY p_member_usernames LOOP
@@ -826,6 +863,85 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.ls_rename_group(
+  p_token TEXT,
+  p_group_id UUID,
+  p_name TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_name TEXT := trim(COALESCE(p_name, ''));
+BEGIN
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può rinominare il gruppo.';
+  END IF;
+
+  IF v_name = '' OR char_length(v_name) > 60 THEN
+    RAISE EXCEPTION 'Inserisci un nome valido per il gruppo (max 60 caratteri).';
+  END IF;
+
+  UPDATE public.groups SET name = v_name WHERE id = p_group_id;
+
+  RETURN (
+    SELECT elem
+    FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+    WHERE elem->>'id' = p_group_id::text
+    LIMIT 1
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_promote_group_admin(
+  p_token TEXT,
+  p_group_id UUID,
+  p_target_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+BEGIN
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può nominare altri amministratori.';
+  END IF;
+
+  UPDATE public.group_members
+  SET is_admin = TRUE
+  WHERE group_id = p_group_id AND user_id = p_target_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Questo utente non fa parte del gruppo.';
+  END IF;
+
+  DELETE FROM public.group_score_grants
+  WHERE group_id = p_group_id AND user_id = p_target_user_id;
+
+  UPDATE public.chat_messages
+  SET request_status = 'approved'
+  WHERE group_id = p_group_id
+    AND user_id = p_target_user_id
+    AND kind = 'score_request'
+    AND request_status = 'pending';
+
+  RETURN (
+    SELECT elem
+    FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
+    WHERE elem->>'id' = p_group_id::text
+    LIMIT 1
+  );
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.ls_invite_group_members(
   p_token TEXT,
   p_group_id UUID,
@@ -834,7 +950,7 @@ CREATE OR REPLACE FUNCTION public.ls_invite_group_members(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -842,8 +958,8 @@ DECLARE
   v_uname TEXT;
   v_target public.users;
 BEGIN
-  IF v_group.created_by <> v_actor.id THEN
-    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può invitare partecipanti.';
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può invitare partecipanti.';
   END IF;
 
   IF p_member_usernames IS NULL OR array_length(p_member_usernames, 1) IS NULL THEN
@@ -911,14 +1027,14 @@ CREATE OR REPLACE FUNCTION public.ls_cancel_group_invitation(
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
 BEGIN
-  IF v_group.created_by <> v_actor.id THEN
-    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può annullare un invito.';
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può annullare un invito.';
   END IF;
 
   DELETE FROM public.group_invitations
@@ -934,7 +1050,7 @@ CREATE OR REPLACE FUNCTION public.ls_list_my_invitations(p_token TEXT)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -978,7 +1094,7 @@ CREATE OR REPLACE FUNCTION public.ls_respond_group_invitation(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1028,18 +1144,22 @@ CREATE OR REPLACE FUNCTION public.ls_remove_group_member(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
 BEGIN
-  IF v_group.created_by <> v_actor.id THEN
-    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può rimuovere partecipanti.';
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può rimuovere partecipanti.';
   END IF;
 
   IF p_target_user_id = v_actor.id THEN
     RAISE EXCEPTION 'Non puoi rimuovere te stesso da qui: usa il pulsante "Abbandona gruppo".';
+  END IF;
+
+  IF p_target_user_id = v_group.created_by THEN
+    RAISE EXCEPTION 'Non è possibile rimuovere il fondatore del gruppo.';
   END IF;
 
   DELETE FROM public.group_members
@@ -1072,7 +1192,7 @@ CREATE OR REPLACE FUNCTION public.ls_leave_group(p_token TEXT, p_group_id UUID)
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1088,13 +1208,24 @@ BEGIN
   SELECT user_id INTO v_next_owner
   FROM public.group_members
   WHERE group_id = p_group_id
-  ORDER BY joined_at ASC
+  ORDER BY is_admin DESC, joined_at ASC
   LIMIT 1;
 
   IF v_next_owner IS NULL THEN
     DELETE FROM public.groups WHERE id = p_group_id;
-  ELSIF v_group.created_by = v_actor.id THEN
-    UPDATE public.groups SET created_by = v_next_owner WHERE id = p_group_id;
+  ELSE
+    -- Se non è rimasto alcun admin, promuove il membro più anziano
+    IF NOT EXISTS (
+      SELECT 1 FROM public.group_members WHERE group_id = p_group_id AND is_admin = TRUE
+    ) THEN
+      UPDATE public.group_members
+      SET is_admin = TRUE
+      WHERE group_id = p_group_id AND user_id = v_next_owner;
+    END IF;
+
+    IF v_group.created_by = v_actor.id THEN
+      UPDATE public.groups SET created_by = v_next_owner WHERE id = p_group_id;
+    END IF;
   END IF;
 END;
 $$;
@@ -1103,7 +1234,7 @@ CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(p_token TEXT, p_group_id
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1212,7 +1343,7 @@ BEGIN
       '[]'::jsonb
     ),
     'pendingGroupInvitations', CASE
-      WHEN v_group.created_by = v_actor.id THEN COALESCE(
+      WHEN public._ls_is_group_admin(p_group_id, v_actor.id) THEN COALESCE(
         (
           SELECT jsonb_agg(
             jsonb_build_object(
@@ -1250,7 +1381,7 @@ CREATE OR REPLACE FUNCTION public.ls_request_score_edit(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1258,8 +1389,8 @@ DECLARE
   v_text TEXT := 'Richiedo il permesso temporaneo di aggiornare i punteggi del gruppo.';
   v_row public.chat_messages;
 BEGIN
-  IF v_group.created_by = v_actor.id THEN
-    RAISE EXCEPTION 'Sei già l''amministratore del gruppo: puoi modificare i punteggi direttamente.';
+  IF public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Sei già amministratore del gruppo: puoi modificare i punteggi direttamente.';
   END IF;
 
   IF EXISTS (
@@ -1310,7 +1441,7 @@ CREATE OR REPLACE FUNCTION public.ls_respond_score_request(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1318,8 +1449,8 @@ DECLARE
   v_msg public.chat_messages;
   v_expires TIMESTAMPTZ;
 BEGIN
-  IF v_group.created_by <> v_actor.id THEN
-    RAISE EXCEPTION 'Azione non consentita: solo l''amministratore del gruppo può gestire i permessi.';
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può gestire i permessi.';
   END IF;
 
   SELECT * INTO v_msg
@@ -1387,7 +1518,7 @@ CREATE OR REPLACE FUNCTION public.ls_award_win(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1453,7 +1584,7 @@ CREATE OR REPLACE FUNCTION public.ls_set_score_manual(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1507,7 +1638,7 @@ CREATE OR REPLACE FUNCTION public.ls_toggle_reaction(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1550,7 +1681,7 @@ CREATE OR REPLACE FUNCTION public.ls_add_comment(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1583,7 +1714,7 @@ CREATE OR REPLACE FUNCTION public.ls_send_chat_message(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
@@ -1618,6 +1749,8 @@ GRANT EXECUTE ON FUNCTION public.ls_list_games(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_create_game(TEXT, TEXT, INTEGER, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_groups(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_create_group(TEXT, TEXT, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_rename_group(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_promote_group_admin(TEXT, UUID, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_invite_group_members(TEXT, UUID, TEXT[]) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_cancel_group_invitation(TEXT, UUID, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_my_invitations(TEXT) TO anon, authenticated;
@@ -1640,6 +1773,7 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.games; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.groups; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.scores; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_reactions; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_comments; EXCEPTION WHEN duplicate_object THEN NULL; END;

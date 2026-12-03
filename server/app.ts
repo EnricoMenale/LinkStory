@@ -154,6 +154,32 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
+  app.patch(
+    '/api/groups/:groupId',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const group = store.renameGroup(
+        actor,
+        String(req.params.groupId),
+        String(req.body?.name ?? '')
+      );
+      res.json({ group });
+    })
+  );
+
+  app.post(
+    '/api/groups/:groupId/admins',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const group = store.promoteGroupAdmin(
+        actor,
+        String(req.params.groupId),
+        String(req.body?.targetUserId ?? '')
+      );
+      res.json({ group });
+    })
+  );
+
   app.post(
     '/api/groups/:groupId/invitations',
     wrap((req, res) => {

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from './Modal';
+import { isGroupAdminUser } from '../lib/constants';
 import { getPlayableMembers } from '../lib/scoring';
 import { sanitizePlainText } from '../lib/validation';
 import type { ChatMessage, Group, ScoreEditGrant, User } from '../types/models';
@@ -90,8 +91,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, activeGroup?.id]);
 
-  const isGroupAdmin =
-    Boolean(activeGroup) && activeGroup?.createdBy === currentUser.id;
+  const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
 
   const canLeaveActiveGroup =
     Boolean(activeGroup) &&
@@ -259,7 +259,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             {groups.map((group) => {
               const isActive = activeGroup?.id === group.id;
               const playersCount = getPlayableMembers(group.members).length;
-              const amIGroupAdmin = group.createdBy === currentUser.id;
+              const amIGroupAdmin = isGroupAdminUser(group, currentUser.id);
               return (
                 <button
                   key={group.id}
@@ -306,7 +306,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             >
               <UserPlus className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {isGroupAdmin ? 'Gestisci membri' : 'Partecipanti'}
+                {isGroupAdmin ? 'Gestisci gruppo' : 'Partecipanti'}
               </span>
             </button>
 
@@ -579,12 +579,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           Sei sicuro di voler abbandonare il gruppo{' '}
           <strong>{activeGroup?.name}</strong>? Non vedrai più la sua classifica
           né la chat finché non verrai aggiunto nuovamente.
-          {isGroupAdmin && activeGroup && activeGroup.memberIds.length > 1 && (
-            <span className="mt-2 block text-xs text-queens-muted">
-              Nota: poiché sei il creatore del gruppo, il ruolo di Amministratore
-              del gruppo passerà automaticamente al partecipante più anziano rimasto.
-            </span>
-          )}
+          {isGroupAdmin &&
+            activeGroup &&
+            (activeGroup.adminIds?.length ?? 1) <= 1 &&
+            activeGroup.memberIds.length > 1 && (
+              <span className="mt-2 block text-xs text-queens-muted">
+                Nota: poiché sei l&apos;unico amministratore rimasto nel gruppo, il
+                ruolo di Amministratore del gruppo passerà automaticamente al
+                partecipante più anziano rimasto.
+              </span>
+            )}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button

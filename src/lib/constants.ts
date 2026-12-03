@@ -1,4 +1,4 @@
-import type { User } from '../types/models';
+import type { Group, User } from '../types/models';
 
 export const ADMIN_ONLY_MESSAGE =
   "Spiacente, solo l'Admin ha accesso a questa funzione";
@@ -78,6 +78,17 @@ export function getDisplayName(user: Pick<User, 'firstName' | 'lastName' | 'role
     return 'Admin';
   }
   return `${user.firstName} ${user.lastName}`.trim();
+}
+
+export function isGroupAdminUser(
+  group: Pick<Group, 'createdBy' | 'adminIds'> | null | undefined,
+  userId: string | undefined | null
+): boolean {
+  if (!group || !userId) return false;
+  if (Array.isArray(group.adminIds) && group.adminIds.length > 0) {
+    return group.adminIds.includes(userId);
+  }
+  return group.createdBy === userId;
 }
 
 export function getPaletteByHex(hex: string): PastelColorOption {

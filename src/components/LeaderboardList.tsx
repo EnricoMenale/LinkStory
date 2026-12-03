@@ -14,7 +14,7 @@ interface LeaderboardListProps {
   rows: LeaderboardRow[];
   activeGame: Game | null; // null = Classifica Generale
   currentUser: User;
-  groupAdminId?: string;
+  groupAdminIds?: string[];
   canEditScores: boolean;
   reactions: ScoreReaction[];
   comments: ScoreComment[];
@@ -28,7 +28,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   rows,
   activeGame,
   currentUser,
-  groupAdminId,
+  groupAdminIds,
   canEditScores,
   reactions,
   comments,
@@ -96,7 +96,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
 
         const activeEmojis = emojiCounts.filter((e) => e.count > 0);
         const isEditing = editingUserId === row.user.id;
-        const isRowGroupAdmin = row.user.id === groupAdminId;
+        const isRowGroupAdmin = Boolean(groupAdminIds?.includes(row.user.id));
 
         return (
           <div

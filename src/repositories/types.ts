@@ -35,6 +35,12 @@ export interface LinkStoryRepository {
   // Groups, Invitations & Members
   listGroups(token: string): Promise<Group[]>;
   createGroup(token: string, input: CreateGroupInput): Promise<Group>;
+  renameGroup(token: string, groupId: string, name: string): Promise<Group>;
+  promoteGroupAdmin(
+    token: string,
+    groupId: string,
+    targetUserId: string
+  ): Promise<Group>;
   inviteGroupMembers(
     token: string,
     groupId: string,

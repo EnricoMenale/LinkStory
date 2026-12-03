@@ -32,6 +32,14 @@ function createInProcessRepo(
     listGroups: async (token) => store.listGroups(store.authenticateToken(token)),
     createGroup: async (token, input) =>
       store.createGroup(store.authenticateToken(token), input),
+    renameGroup: async (token, groupId, name) =>
+      store.renameGroup(store.authenticateToken(token), groupId, name),
+    promoteGroupAdmin: async (token, groupId, targetUserId) =>
+      store.promoteGroupAdmin(
+        store.authenticateToken(token),
+        groupId,
+        targetUserId
+      ),
     inviteGroupMembers: async (token, groupId, usernames) =>
       store.inviteGroupMembers(store.authenticateToken(token), groupId, usernames),
     cancelGroupInvitation: async (token, groupId, invitationId) =>
@@ -327,5 +335,134 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.getAllByRole('button', { name: /Aggiungi Utente/i }).length
     ).toBeGreaterThan(0);
     expect(screen.queryByText('Gruppo Privato Marco')).not.toBeInTheDocument();
+  });
+
+  it('consente di rinominare il gruppo, nominare co-admin e nasconde il pulsante di richiesta punteggi a tutti gli amministratori', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+    const luca = store.register({
+      firstName: 'Luca',
+      lastName: 'Bianchi',
+      username: 'luca_b',
+      password: 'password123',
+    });
+
+    store.createGroup(marco.user, {
+      name: 'Gruppo Ufficio',
+      memberUsernames: ['elena_n', 'luca_b'],
+    });
+    store.respondGroupInvitation(
+      elena.user,
+      store.listMyPendingInvitations(elena.user)[0].id,
+      'accept'
+    );
+    store.respondGroupInvitation(
+      luca.user,
+      store.listMyPendingInvitations(luca.user)[0].id,
+      'accept'
+    );
+
+    render(<App />);
+
+    // 1. Login come Marco (fondatore / Admin gruppo)
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Gruppo Ufficio').length).toBeGreaterThan(0);
+    });
+
+    // Marco è Admin: NON deve vedere "Richiedi modifica punteggi"
+    expect(
+      screen.queryByRole('button', { name: /Richiedi modifica punteggi/i })
+    ).not.toBeInTheDocument();
+
+    // Apre "Gestisci gruppo", rinomina il gruppo e nomina Elena co-amministratrice
+    fireEvent.click(screen.getByRole('button', { name: /Gestisci gruppo/i }));
+
+    const renameInput = screen.getByLabelText(/Nome del gruppo/i);
+    fireEvent.change(renameInput, { target: { value: 'Super Team Queens' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Rinomina$/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Super Team Queens').length).toBeGreaterThan(0);
+    });
+
+    // Nomina Elena come Admin (primo pulsante "Nomina Admin")
+    const promoteButtons = screen.getAllByRole('button', {
+      name: /Nomina Admin/i,
+    });
+    fireEvent.click(promoteButtons[0]);
+
+    await waitFor(() => {
+      // Rimane solo 1 pulsante "Nomina Admin" (per Luca)
+      expect(
+        screen.getAllByRole('button', { name: /Nomina Admin/i })
+      ).toHaveLength(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+
+    // 2. Login come Elena (appena nominata co-admin): NON deve vedere il pulsante di richiesta modifica punteggi!
+    const elenaUsernameInput = await screen.findByLabelText(/Username/i);
+    fireEvent.change(elenaUsernameInput, {
+      target: { value: 'elena_n' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Super Team Queens').length).toBeGreaterThan(0);
+    });
+
+    expect(
+      screen.queryByRole('button', { name: /Richiedi modifica punteggi/i })
+    ).not.toBeInTheDocument();
+
+    // Anche entrando su Queens, Elena vede il badge Admin e NON il pulsante di richiesta in chat
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Admin gruppo: puoi aggiornare i punteggi/i)
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('button', { name: /Chiedi permesso punteggi in chat/i })
+    ).not.toBeInTheDocument();
+
+    // 3. Logout e login come Luca (membro NON admin): Luca VEDE il pulsante di richiesta!
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const lucaUsernameInput = await screen.findByLabelText(/Username/i);
+    fireEvent.change(lucaUsernameInput, {
+      target: { value: 'luca_b' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Richiedi modifica punteggi/i })
+      ).toBeInTheDocument();
+    });
   });
 });

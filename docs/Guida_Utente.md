@@ -6,10 +6,9 @@ Benvenuto su **LinkStory**, la Web App per tenere traccia delle sfide giornalier
 
 ## 1. Accesso da Qualsiasi Dispositivo e Panoramica Rapida
 
-LinkStory funziona direttamente dal browser tramite il link che hai ricevuto: **non richiede alcuna installazione** e si adatta automaticamente a computer Windows, Mac (anche meno recenti), Linux e smartphone.
+LinkStory funziona direttamente dal browser tramite il link che hai ricevuto: **non richiede alcuna installazione**.
 
 * Sotto il modulo di accesso trovi il pulsante **`Come funziona LinkStory?`**, che apre in qualsiasi momento un breve riepilogo illustrato del funzionamento della pagina.
-* **Consiglio:** puoi salvare il link nei preferiti oppure aggiungerlo alla schermata Home dello smartphone (`Aggiungi a schermata Home`) per aprirlo con un tocco.
 
 ---
 
@@ -50,15 +49,17 @@ Ogni gruppo su LinkStory è **completamente privato**: solo i membri effettivi d
 3. Puoi cercare subito gli **username** dei tuoi amici da invitare, oppure creare il gruppo subito e inviare gli inviti in un secondo momento.
 4. Clicca **`Crea gruppo`**: entri subito come creatore del gruppo (indicato dalla coroncina), mentre gli amici selezionati ricevono la richiesta nella propria **casella della posta**.
 
-### Inviare nuovi inviti o rimuovere partecipanti in seguito
-* Se hai creato tu il gruppo, clicca **`Gestisci membri`** nel pannello destro:
+### Gestire il gruppo: rinomina, inviti, co-responsabili e rimozione
+* Se sei responsabile del gruppo (il fondatore o un membro nominato), clicca **`Gestisci gruppo`** nel pannello destro (oppure l'icona della matita accanto al nome del gruppo in alto):
+  * **Per rinominare il gruppo:** modifica il nome nel campo in alto e clicca **`Rinomina`**.
   * **Per invitare nuovi amici:** digita il loro **username** e clicca **`Invia invito`** (puoi anche vedere gli inviti ancora in attesa di risposta e annullarli se necessario).
+  * **Per nominare altri responsabili del gruppo:** clicca **`Nomina Admin`** accanto al nome di un membro già iscritto, così potrà anch'egli aggiornare direttamente i punteggi, inviare inviti e gestire il gruppo.
   * **Per rimuovere un partecipante:** clicca **`Rimuovi`** accanto al suo nome.
 * Gli altri partecipanti possono cliccare **`Partecipanti`** per consultare l'elenco degli iscritti al gruppo.
 
 ### Cambiare gruppo o abbandonarlo
 * **Passare da un gruppo all'altro:** clicca sul nome del gruppo desiderato nell'elenco **I tuoi Gruppi** a destra.
-* **Uscire da un gruppo:** clicca **`Abbandona gruppo`** e conferma. Se chi ha creato il gruppo decide di uscire e restano altri iscritti, la gestione del gruppo passa automaticamente al partecipante più anziano.
+* **Uscire da un gruppo:** clicca **`Abbandona gruppo`** e conferma. Se l'unico responsabile rimasto decide di uscire mentre ci sono altri iscritti, la gestione del gruppo passa automaticamente al partecipante più anziano.
 
 ---
 
@@ -83,16 +84,16 @@ Il punteggio premia chi conquista il **1° posto** nei puzzle giornalieri di Lin
 
 ## 5. Chi Aggiorna i Punteggi e Richiesta Permesso in Chat
 
-### Se hai creato il gruppo
-Entrando nella sezione di un singolo gioco (es. *Queens* o *SumBreak*), trovi sotto ogni giocatore i controlli rapidi:
+### Se sei responsabile del gruppo (fondatore o co-responsabile nominato)
+Entrando nella sezione di un singolo gioco (es. *Queens* o *SumBreak*), trovi direttamente sotto ogni giocatore i controlli rapidi (senza bisogno di inviare richieste in chat):
 * **`🏆 +1 Vittoria (+X pt)`** per assegnare con un clic la vittoria del giorno;
 * **`-X pt`** o **`Modifica`** per correggere eventuali errori.
 
-### Se sei un partecipante e vuoi aggiornare i punteggi
-Anche chi non ha creato il gruppo può chiedere di inserire i punteggi di giornata:
+### Se sei un partecipante normale e vuoi aggiornare i punteggi
+Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente di inserire i punteggi di giornata:
 1. Clicca **`Richiedi modifica punteggi`** in cima alla Chat del gruppo (oppure **`Chiedi permesso punteggi in chat`** nella schermata di un singolo gioco).
 2. Nella chat compare subito il tuo messaggio di richiesta.
-3. Quando il creatore del gruppo clicca **`Approva (15 min)`** sul messaggio in chat, ottieni temporaneamente per **15 minuti** i pulsanti per aggiornare i punteggi nei singoli giochi (il creatore può anche interrompere anticipatamente il permesso con **`Revoca`**).
+3. Quando uno dei responsabili del gruppo clicca **`Approva (15 min)`** sul messaggio in chat, ottieni temporaneamente per **15 minuti** i pulsanti per aggiornare i punteggi nei singoli giochi (revocabili anche anticipatamente con **`Revoca`**).
 4. Il permesso temporaneo consente esclusivamente l'aggiornamento dei punteggi di quel gruppo e scade da solo al termine dei 15 minuti.
 
 ---

@@ -119,7 +119,7 @@ describe('LocalJsonStore: Privacy Gruppi vs Admin, Casella Inviti, Gestione Memb
 
     // 5. Bob (non creatore) NON può inviare inviti né rimuovere membri
     expect(() => store.inviteGroupMembers(bob, group.id, ['carla_g'])).toThrow(
-      /solo l'amministratore del gruppo/i
+      /amministratore del gruppo/i
     );
 
     // 6. Alice (creatrice) può rimuovere Bob dal gruppo
@@ -174,7 +174,7 @@ describe('LocalJsonStore: Privacy Gruppi vs Admin, Casella Inviti, Gestione Memb
     // Bob non può modificare senza autorizzazione
     expect(() =>
       store.awardWin(bob, group.id, 'game-queens', bob.id, 1)
-    ).toThrow(/solo l'amministratore del gruppo o un membro temporaneamente autorizzato/i);
+    ).toThrow(/amministratore del gruppo o un membro temporaneamente autorizzato/i);
 
     // Bob invia richiesta in chat
     const reqMsg = store.requestScoreEditPermission(bob, group.id);
@@ -184,10 +184,10 @@ describe('LocalJsonStore: Privacy Gruppi vs Admin, Casella Inviti, Gestione Memb
     // Né Bob né Carla possono approvare la richiesta
     expect(() =>
       store.respondScoreEditRequest(bob, group.id, reqMsg.id, 'approve')
-    ).toThrow(/solo l'amministratore del gruppo/i);
+    ).toThrow(/amministratore del gruppo/i);
     expect(() =>
       store.respondScoreEditRequest(carla, group.id, reqMsg.id, 'approve')
-    ).toThrow(/solo l'amministratore del gruppo/i);
+    ).toThrow(/amministratore del gruppo/i);
 
     // Alice approva la richiesta
     const approved = store.respondScoreEditRequest(
@@ -205,10 +205,10 @@ describe('LocalJsonStore: Privacy Gruppi vs Admin, Casella Inviti, Gestione Memb
 
     // Azioni illegali comunque bloccate per Bob:
     expect(() => store.removeGroupMember(bob, group.id, carla.id)).toThrow(
-      /solo l'amministratore del gruppo/i
+      /amministratore del gruppo/i
     );
     expect(() => store.inviteGroupMembers(bob, group.id, ['carla_g'])).toThrow(
-      /solo l'amministratore del gruppo/i
+      /amministratore del gruppo/i
     );
     try {
       store.createGame(bob, {
@@ -225,17 +225,68 @@ describe('LocalJsonStore: Privacy Gruppi vs Admin, Casella Inviti, Gestione Memb
     const carlaReq = store.requestScoreEditPermission(carla, group.id);
     expect(() =>
       store.respondScoreEditRequest(bob, group.id, carlaReq.id, 'approve')
-    ).toThrow(/solo l'amministratore del gruppo/i);
+    ).toThrow(/amministratore del gruppo/i);
 
     // Revoca immediata del permesso
     store.respondScoreEditRequest(alice, group.id, reqMsg.id, 'revoke');
     expect(() =>
       store.awardWin(bob, group.id, 'game-patches', bob.id, 1)
-    ).toThrow(/solo l'amministratore del gruppo o un membro temporaneamente autorizzato/i);
+    ).toThrow(/amministratore del gruppo o un membro temporaneamente autorizzato/i);
 
     // Persistenza su disco
     const reloaded = new LocalJsonStore(dbPath);
     const snap = reloaded.getGroupSnapshot(alice, group.id);
     expect(snap.scores.find((s) => s.userId === bob.id)?.points).toBe(4);
+  });
+
+  it('permette agli amministratori di rinominare il gruppo e nominare altri membri amministratori', () => {
+    const alice = store.register({
+      firstName: 'Alice',
+      lastName: 'Verdi',
+      username: 'alice_v',
+      password: 'password123',
+    }).user;
+    const bob = store.register({
+      firstName: 'Bob',
+      lastName: 'Neri',
+      username: 'bob_neri',
+      password: 'password123',
+    }).user;
+
+    const group = store.createGroup(alice, {
+      name: 'Nome Iniziale',
+      memberUsernames: ['bob_neri'],
+    });
+    store.respondGroupInvitation(
+      bob,
+      store.listMyPendingInvitations(bob)[0].id,
+      'accept'
+    );
+
+    // Bob (non admin) non può rinominare il gruppo né promuovere membri
+    expect(() => store.renameGroup(bob, group.id, 'Nuovo Nome')).toThrow(
+      /solo un amministratore del gruppo/i
+    );
+    expect(() => store.promoteGroupAdmin(bob, group.id, bob.id)).toThrow(
+      /solo un amministratore del gruppo/i
+    );
+
+    // Alice rinomina il gruppo e nomina Bob co-amministratore
+    const renamed = store.renameGroup(alice, group.id, 'Sfida LinkedIn');
+    expect(renamed.name).toBe('Sfida LinkedIn');
+
+    const promoted = store.promoteGroupAdmin(alice, group.id, bob.id);
+    expect(promoted.adminIds).toEqual([alice.id, bob.id]);
+
+    // Ora Bob è amministratore: può modificare i punteggi e rinominare il gruppo,
+    // non può inviare richieste di permesso temporaneo (è già admin) e non può rimuovere il fondatore Alice
+    expect(store.awardWin(bob, group.id, 'game-queens', bob.id, 1).points).toBe(2);
+    expect(store.renameGroup(bob, group.id, 'Sfida Pro').name).toBe('Sfida Pro');
+    expect(() => store.requestScoreEditPermission(bob, group.id)).toThrow(
+      /già amministratore del gruppo/i
+    );
+    expect(() => store.removeGroupMember(bob, group.id, alice.id)).toThrow(
+      /fondatore/i
+    );
   });
 });
