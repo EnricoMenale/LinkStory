@@ -174,7 +174,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
 
         <div>
           <span className="mb-1.5 block text-xs font-semibold text-queens-ink">
-            Punti per vittoria (1° posto) *
+            Scala punti podio (1° / 2° / 3° posto) *
           </span>
           <div className="grid grid-cols-3 gap-2">
             {(['1', '2', 'custom'] as const).map((opt) => (
@@ -188,7 +188,11 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
                     : 'border-queens-border bg-queens-canvas text-queens-muted hover:text-queens-ink'
                 }`}
               >
-                {opt === '1' ? '1 pt' : opt === '2' ? '2 pt' : 'Personalizzato'}
+                {opt === '1'
+                  ? '3 / 2 / 1 pt'
+                  : opt === '2'
+                  ? '6 / 4 / 2 pt'
+                  : 'Personalizzato'}
               </button>
             ))}
           </div>
@@ -200,7 +204,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
               value={customWeight}
               onChange={(e) => setCustomWeight(e.target.value)}
               className="mt-2 w-full rounded-xl border border-queens-border bg-white px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep"
-              placeholder="Inserisci un numero intero positivo"
+              placeholder="Moltiplicatore intero (es. 3 → 9/6/3 pt)"
             />
           )}
         </div>

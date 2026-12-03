@@ -327,14 +327,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
             <Trophy className="mt-0.5 h-4 w-4 shrink-0 text-queens-lemonDeep" />
             <div>
               <p className="font-bold text-queens-ink">
-                2. Punteggi ponderati e filtri parziali
+                2. Punteggi sul podio e filtri parziali
               </p>
               <p className="mt-0.5 text-queens-muted">
-                Ogni 1° posto vale <strong>1 pt</strong> su <em>SumBreak</em> e{' '}
-                <em>Wend</em>, e <strong>2 pt</strong> su <em>Queens</em>,{' '}
-                <em>Patches</em> e <em>Zip</em>. Nella <strong>Classifica Generale</strong>{' '}
-                puoi attivare o disattivare i singoli giochi per confrontare anche i
-                punteggi parziali.
+                Su <em>SumBreak</em> e <em>Wend</em> i primi tre prendono{' '}
+                <strong>3, 2 e 1 pt</strong>; su <em>Queens</em>, <em>Patches</em> e{' '}
+                <em>Zip</em> prendono <strong>6, 4 e 2 pt</strong> (0 pt dal 4° in giù,
+                con gestione automatica dei parimerito). Nella{' '}
+                <strong>Classifica Generale</strong> puoi filtrare i punteggi parziali
+                con i toggle.
               </p>
             </div>
           </div>

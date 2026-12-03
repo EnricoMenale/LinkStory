@@ -301,19 +301,43 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
-  // ==================== SCORES (GROUP ADMIN OR TEMP AUTHORIZED MEMBER) ====================
+  // ==================== SCORES (PODIO 1°/2°/3° & PARIMERITO) ====================
   app.post(
-    '/api/groups/:groupId/scores/win',
+    '/api/groups/:groupId/scores/placement',
     wrap((req, res) => {
       const actor = store.authenticateToken(extractBearerToken(req));
-      const score = store.awardWin(
+      const rawPlace = Number(req.body?.place);
+      if (rawPlace !== 1 && rawPlace !== 2 && rawPlace !== 3) {
+        throw new AppError('Piazzamento non valido.', 400);
+      }
+      const score = store.awardPlacement(
         actor,
         String(req.params.groupId),
         String(req.body?.gameId ?? ''),
         String(req.body?.targetUserId ?? ''),
-        Number(req.body?.deltaWins ?? 1)
+        rawPlace
       );
       res.json({ score });
+    })
+  );
+
+  app.post(
+    '/api/groups/:groupId/scores/daily',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const placements = Array.isArray(req.body?.placements)
+        ? req.body.placements.map((p: { userId?: unknown; place?: unknown }) => ({
+            userId: String(p?.userId ?? ''),
+            place: Number(p?.place) as 1 | 2 | 3,
+          }))
+        : [];
+      const scores = store.awardBatchPlacements(
+        actor,
+        String(req.params.groupId),
+        String(req.body?.gameId ?? ''),
+        placements
+      );
+      res.json({ scores });
     })
   );
 
@@ -374,6 +398,20 @@ export function createServerApp(store = new LocalJsonStore()) {
         String(req.body?.message ?? '')
       );
       res.status(201).json({ message });
+    })
+  );
+
+  app.patch(
+    '/api/groups/:groupId/messages/:messageId',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const message = store.editChatMessage(
+        actor,
+        String(req.params.groupId),
+        String(req.params.messageId),
+        String(req.body?.message ?? '')
+      );
+      res.json({ message });
     })
   );
 

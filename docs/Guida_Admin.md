@@ -23,22 +23,22 @@ All'inizializzazione del sistema viene creato automaticamente l'account Amminist
 
 Effettuando l'accesso con `Admin` / `689951` si apre il **Pannello Amministratore di Sistema**, da cui puoi gestire il catalogo globale dei giochi e la creazione manuale di account utente.
 
-### A. Catalogo Giochi Predefiniti e Pesi (`points_per_win`)
-Al primo avvio sono già attivi per tutti i gruppi questi 5 giochi:
+### A. Catalogo Giochi Predefiniti e Scala Punti Podio
+Al primo avvio sono già attivi per tutti i gruppi questi 5 giochi (0 pt dal 4° posto in giù, con regola automatica del parimerito):
 
-| Gioco | Punti per 1° posto (`points_per_win`) |
-| :--- | :---: |
-| **SumBreak** | **1 pt** |
-| **Wend** | **1 pt** |
-| **Queens** | **2 pt** |
-| **Patches** | **2 pt** |
-| **Zip** | **2 pt** |
+| Gioco | 1° posto | 2° posto | 3° posto | Dal 4° in giù |
+| :--- | :---: | :---: | :---: | :---: |
+| **SumBreak** | **3 pt** | **2 pt** | **1 pt** | 0 pt |
+| **Wend** | **3 pt** | **2 pt** | **1 pt** | 0 pt |
+| **Queens** | **6 pt** | **4 pt** | **2 pt** | 0 pt |
+| **Patches** | **6 pt** | **4 pt** | **2 pt** | 0 pt |
+| **Zip** | **6 pt** | **4 pt** | **2 pt** | 0 pt |
 
 ### B. Aggiungere un nuovo gioco globale (`+ Aggiungi Gioco`)
 1. Accedi come `Admin` e clicca **`+ Aggiungi Gioco`**.
 2. Compila:
    * **Nome del gioco** (es. *Tango*, *Pinpoint*, *Crossclimb*).
-   * **Punti per vittoria (1° posto)**: seleziona **`1 pt`**, **`2 pt`** oppure **`Personalizzato`** (numero intero positivo da 1 a 100).
+   * **Scala punti podio (1° / 2° / 3° posto)**: seleziona **`3 / 2 / 1 pt`**, **`6 / 4 / 2 pt`** oppure **`Personalizzato`** (moltiplicatore intero `X` → `3X / 2X / 1X pt`).
    * **Icona del gioco**: carica un'immagine dal tuo dispositivo (viene ritagliata e salvata in modo persistente).
    * **Colore pastello**: scegli una tinta dalla palette *Queens*.
 3. Clicca **`Salva gioco`**: il nuovo gioco diventa subito disponibile per tutti i gruppi nella sidebar sinistra, nella Classifica Generale e nei filtri toggle.

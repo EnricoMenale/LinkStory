@@ -3,11 +3,13 @@ import type {
   ChatMessage,
   CreateGameInput,
   CreateGroupInput,
+  DailyPlacementInput,
   Game,
   Group,
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
@@ -278,22 +280,39 @@ export class LocalApiRepository implements LinkStoryRepository {
     );
   }
 
-  async awardWin(
+  async awardPlacement(
     token: string,
     groupId: string,
     gameId: string,
     targetUserId: string,
-    deltaWins: number
+    place: PodiumPlace
   ): Promise<ScoreEntry> {
     const res = await apiRequest<{ score: ScoreEntry }>(
-      `/api/groups/${encodeURIComponent(groupId)}/scores/win`,
+      `/api/groups/${encodeURIComponent(groupId)}/scores/placement`,
       {
         method: 'POST',
         token,
-        body: { gameId, targetUserId, deltaWins },
+        body: { gameId, targetUserId, place },
       }
     );
     return res.score;
+  }
+
+  async awardBatchPlacements(
+    token: string,
+    groupId: string,
+    gameId: string,
+    placements: DailyPlacementInput[]
+  ): Promise<ScoreEntry[]> {
+    const res = await apiRequest<{ scores: ScoreEntry[] }>(
+      `/api/groups/${encodeURIComponent(groupId)}/scores/daily`,
+      {
+        method: 'POST',
+        token,
+        body: { gameId, placements },
+      }
+    );
+    return res.scores;
   }
 
   async setScoreManual(
@@ -360,6 +379,25 @@ export class LocalApiRepository implements LinkStoryRepository {
         method: 'POST',
         token,
         body: { message },
+      }
+    );
+    return res.message;
+  }
+
+  async editChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string,
+    newMessage: string
+  ): Promise<ChatMessage> {
+    const res = await apiRequest<{ message: ChatMessage }>(
+      `/api/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(
+        messageId
+      )}`,
+      {
+        method: 'PATCH',
+        token,
+        body: { message: newMessage },
       }
     );
     return res.message;

@@ -111,10 +111,16 @@ CREATE TABLE IF NOT EXISTS public.scores (
   game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   wins INTEGER NOT NULL DEFAULT 0 CHECK (wins >= 0),
+  seconds INTEGER NOT NULL DEFAULT 0 CHECK (seconds >= 0),
+  thirds INTEGER NOT NULL DEFAULT 0 CHECK (thirds >= 0),
   points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (group_id, game_id, user_id)
 );
+
+-- Migrazione idempotente colonne podio su scores
+ALTER TABLE public.scores ADD COLUMN IF NOT EXISTS seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.scores ADD COLUMN IF NOT EXISTS thirds INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_scores_group_id ON public.scores (group_id);
 CREATE INDEX IF NOT EXISTS idx_scores_group_game ON public.scores (group_id, game_id);
@@ -152,6 +158,7 @@ CREATE TABLE IF NOT EXISTS public.chat_messages (
   kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request')),
   request_status TEXT CHECK (request_status IN ('pending', 'approved', 'rejected', 'revoked')),
   approved_until TIMESTAMPTZ,
+  edited_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -159,6 +166,7 @@ CREATE TABLE IF NOT EXISTS public.chat_messages (
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text';
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS request_status TEXT;
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS approved_until TIMESTAMPTZ;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON public.chat_messages (group_id, created_at);
 
@@ -1257,6 +1265,8 @@ BEGIN
             'gameId', s.game_id,
             'userId', s.user_id,
             'wins', s.wins,
+            'seconds', s.seconds,
+            'thirds', s.thirds,
             'points', s.points,
             'updatedAt', s.updated_at
           )
@@ -1313,11 +1323,13 @@ BEGIN
             'id', m.id,
             'groupId', m.group_id,
             'userId', m.user_id,
+            'username', u.username,
             'userFullName', trim(u.first_name || ' ' || u.last_name),
             'message', m.message,
             'kind', m.kind,
             'requestStatus', m.request_status,
             'approvedUntil', m.approved_until,
+            'editedAt', m.edited_at,
             'createdAt', m.created_at
           ) ORDER BY m.created_at ASC
         )
@@ -1422,11 +1434,13 @@ BEGIN
     'id', v_row.id,
     'groupId', v_row.group_id,
     'userId', v_row.user_id,
+    'username', v_actor.username,
     'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
     'message', v_row.message,
     'kind', v_row.kind,
     'requestStatus', v_row.request_status,
     'approvedUntil', v_row.approved_until,
+    'editedAt', v_row.edited_at,
     'createdAt', v_row.created_at
   );
 END;
@@ -1508,12 +1522,12 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.ls_award_win(
+CREATE OR REPLACE FUNCTION public.ls_award_placement(
   p_token TEXT,
   p_group_id UUID,
   p_game_id UUID,
   p_target_user_id UUID,
-  p_delta_wins INTEGER DEFAULT 1
+  p_place INTEGER
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1525,11 +1539,13 @@ DECLARE
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_game public.games;
   v_score public.scores;
-  v_next_points INTEGER;
-  v_next_wins INTEGER;
+  v_earned INTEGER;
+  v_add_w INTEGER := 0;
+  v_add_s INTEGER := 0;
+  v_add_t INTEGER := 0;
 BEGIN
-  IF p_delta_wins IS NULL OR p_delta_wins = 0 OR abs(p_delta_wins) > 50 THEN
-    RAISE EXCEPTION 'Variazione vittorie non valida.';
+  IF p_place NOT IN (1, 2, 3) THEN
+    RAISE EXCEPTION 'Piazzamento non valido (scegli 1°, 2° o 3° posto).';
   END IF;
 
   SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
@@ -1543,24 +1559,27 @@ BEGIN
     RAISE EXCEPTION 'Giocatore non presente nel gruppo selezionato.';
   END IF;
 
-  SELECT * INTO v_score
-  FROM public.scores
-  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
-
-  IF NOT FOUND THEN
-    v_next_wins := GREATEST(0, p_delta_wins);
-    v_next_points := v_next_wins * v_game.points_per_win;
-    INSERT INTO public.scores (group_id, game_id, user_id, wins, points)
-    VALUES (p_group_id, p_game_id, p_target_user_id, v_next_wins, v_next_points)
-    RETURNING * INTO v_score;
+  IF p_place = 1 THEN
+    v_earned := 3 * v_game.points_per_win;
+    v_add_w := 1;
+  ELSIF p_place = 2 THEN
+    v_earned := 2 * v_game.points_per_win;
+    v_add_s := 1;
   ELSE
-    v_next_points := GREATEST(0, v_score.points + (p_delta_wins * v_game.points_per_win));
-    v_next_wins := CASE WHEN v_next_points = 0 THEN 0 ELSE GREATEST(0, v_score.wins + p_delta_wins) END;
-    UPDATE public.scores
-    SET wins = v_next_wins, points = v_next_points, updated_at = NOW()
-    WHERE id = v_score.id
-    RETURNING * INTO v_score;
+    v_earned := 1 * v_game.points_per_win;
+    v_add_t := 1;
   END IF;
+
+  INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
+  VALUES (p_group_id, p_game_id, p_target_user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
+  ON CONFLICT (group_id, game_id, user_id)
+  DO UPDATE SET
+    wins = public.scores.wins + v_add_w,
+    seconds = public.scores.seconds + v_add_s,
+    thirds = public.scores.thirds + v_add_t,
+    points = public.scores.points + v_earned,
+    updated_at = NOW()
+  RETURNING * INTO v_score;
 
   RETURN jsonb_build_object(
     'id', v_score.id,
@@ -1568,8 +1587,116 @@ BEGIN
     'gameId', v_score.game_id,
     'userId', v_score.user_id,
     'wins', v_score.wins,
+    'seconds', v_score.seconds,
+    'thirds', v_score.thirds,
     'points', v_score.points,
     'updatedAt', v_score.updated_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_award_batch_placements(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id UUID,
+  p_placements JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_game public.games;
+  v_rec RECORD;
+  v_effective_rank INTEGER;
+  v_earned INTEGER;
+  v_add_w INTEGER;
+  v_add_s INTEGER;
+  v_add_t INTEGER;
+BEGIN
+  SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
+
+  IF p_placements IS NULL OR jsonb_typeof(p_placements) <> 'array' OR jsonb_array_length(p_placements) = 0 THEN
+    RAISE EXCEPTION 'Seleziona almeno un piazzamento sul podio.';
+  END IF;
+
+  -- Calcola per ogni giocatore il rank effettivo col parimerito olimpico:
+  -- es. due giocatori a 1° -> entrambi rank 1 (3*W pt), il successivo -> rank 3 (1*W pt)
+  FOR v_rec IN
+    WITH dedup AS (
+      SELECT DISTINCT ON ((elem->>'userId')::UUID)
+        (elem->>'userId')::UUID AS user_id,
+        (elem->>'place')::INTEGER AS chosen_place
+      FROM jsonb_array_elements(p_placements) elem
+      WHERE (elem->>'place')::INTEGER IN (1, 2, 3)
+    )
+    SELECT
+      d.user_id,
+      d.chosen_place,
+      GREATEST(
+        d.chosen_place,
+        1 + (SELECT COUNT(*)::INTEGER FROM dedup d2 WHERE d2.chosen_place < d.chosen_place)
+      ) AS effective_rank
+    FROM dedup d
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM public.group_members gm
+      JOIN public.users u ON u.id = gm.user_id
+      WHERE gm.group_id = p_group_id AND gm.user_id = v_rec.user_id AND u.role <> 'admin'
+    ) THEN
+      RAISE EXCEPTION 'Uno dei giocatori selezionati non fa parte del gruppo.';
+    END IF;
+
+    v_effective_rank := v_rec.effective_rank;
+    IF v_effective_rank = 1 THEN
+      v_earned := 3 * v_game.points_per_win;
+      v_add_w := 1; v_add_s := 0; v_add_t := 0;
+    ELSIF v_effective_rank = 2 THEN
+      v_earned := 2 * v_game.points_per_win;
+      v_add_w := 0; v_add_s := 1; v_add_t := 0;
+    ELSIF v_effective_rank = 3 THEN
+      v_earned := 1 * v_game.points_per_win;
+      v_add_w := 0; v_add_s := 0; v_add_t := 1;
+    ELSE
+      v_earned := 0;
+    END IF;
+
+    IF v_earned > 0 THEN
+      INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
+      VALUES (p_group_id, p_game_id, v_rec.user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
+      ON CONFLICT (group_id, game_id, user_id)
+      DO UPDATE SET
+        wins = public.scores.wins + v_add_w,
+        seconds = public.scores.seconds + v_add_s,
+        thirds = public.scores.thirds + v_add_t,
+        points = public.scores.points + v_earned,
+        updated_at = NOW();
+    END IF;
+  END LOOP;
+
+  RETURN (
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'id', s.id,
+          'groupId', s.group_id,
+          'gameId', s.game_id,
+          'userId', s.user_id,
+          'wins', s.wins,
+          'seconds', s.seconds,
+          'thirds', s.thirds,
+          'points', s.points,
+          'updatedAt', s.updated_at
+        )
+      ),
+      '[]'::jsonb
+    )
+    FROM public.scores s
+    WHERE s.group_id = p_group_id AND s.game_id = p_game_id
   );
 END;
 $$;
@@ -1591,7 +1718,6 @@ DECLARE
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_game public.games;
   v_score public.scores;
-  v_wins INTEGER;
 BEGIN
   IF p_points IS NULL OR p_points < 0 OR p_points > 1000000 THEN
     RAISE EXCEPTION 'Il punteggio deve essere un numero intero maggiore o uguale a 0.';
@@ -1608,12 +1734,15 @@ BEGIN
   SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
 
-  v_wins := FLOOR(p_points::numeric / v_game.points_per_win)::INTEGER;
-
-  INSERT INTO public.scores (group_id, game_id, user_id, wins, points, updated_at)
-  VALUES (p_group_id, p_game_id, p_target_user_id, v_wins, p_points, NOW())
+  INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
+  VALUES (p_group_id, p_game_id, p_target_user_id, 0, 0, 0, p_points, NOW())
   ON CONFLICT (group_id, game_id, user_id)
-  DO UPDATE SET wins = EXCLUDED.wins, points = EXCLUDED.points, updated_at = NOW()
+  DO UPDATE SET
+    wins = CASE WHEN p_points = 0 THEN 0 ELSE public.scores.wins END,
+    seconds = CASE WHEN p_points = 0 THEN 0 ELSE public.scores.seconds END,
+    thirds = CASE WHEN p_points = 0 THEN 0 ELSE public.scores.thirds END,
+    points = p_points,
+    updated_at = NOW()
   RETURNING * INTO v_score;
 
   RETURN jsonb_build_object(
@@ -1622,6 +1751,8 @@ BEGIN
     'gameId', v_score.game_id,
     'userId', v_score.user_id,
     'wins', v_score.wins,
+    'seconds', v_score.seconds,
+    'thirds', v_score.thirds,
     'points', v_score.points,
     'updatedAt', v_score.updated_at
   );
@@ -1730,10 +1861,68 @@ BEGIN
     'id', v_row.id,
     'groupId', v_row.group_id,
     'userId', v_row.user_id,
+    'username', v_actor.username,
     'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
     'message', v_row.message,
     'kind', v_row.kind,
+    'editedAt', v_row.edited_at,
     'createdAt', v_row.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_edit_chat_message(
+  p_token TEXT,
+  p_group_id UUID,
+  p_message_id UUID,
+  p_new_message TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_msg public.chat_messages;
+  v_clean TEXT := public._ls_sanitize_text(p_new_message, 1000);
+BEGIN
+  SELECT * INTO v_msg
+  FROM public.chat_messages
+  WHERE id = p_message_id AND group_id = p_group_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Messaggio non trovato.';
+  END IF;
+
+  IF v_msg.user_id <> v_actor.id THEN
+    RAISE EXCEPTION 'Puoi modificare solo i messaggi inviati da te.';
+  END IF;
+
+  IF v_msg.kind <> 'text' THEN
+    RAISE EXCEPTION 'Questo messaggio non è modificabile.';
+  END IF;
+
+  IF NOW() - v_msg.created_at > INTERVAL '15 minutes' THEN
+    RAISE EXCEPTION 'Tempo scaduto: puoi modificare un messaggio solo entro 15 minuti dall''invio.';
+  END IF;
+
+  UPDATE public.chat_messages
+  SET message = v_clean, edited_at = NOW()
+  WHERE id = v_msg.id
+  RETURNING * INTO v_msg;
+
+  RETURN jsonb_build_object(
+    'id', v_msg.id,
+    'groupId', v_msg.group_id,
+    'userId', v_msg.user_id,
+    'username', v_actor.username,
+    'userFullName', trim(v_actor.first_name || ' ' || v_actor.last_name),
+    'message', v_msg.message,
+    'kind', v_msg.kind,
+    'editedAt', v_msg.edited_at,
+    'createdAt', v_msg.created_at
   );
 END;
 $$;
@@ -1760,11 +1949,13 @@ GRANT EXECUTE ON FUNCTION public.ls_leave_group(TEXT, UUID) TO anon, authenticat
 GRANT EXECUTE ON FUNCTION public.ls_get_group_snapshot(TEXT, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_request_score_edit(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_respond_score_request(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ls_award_win(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_award_placement(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_award_batch_placements(TEXT, UUID, UUID, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_set_score_manual(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_toggle_reaction(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_add_comment(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_send_chat_message(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_edit_chat_message(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 5. SUPABASE REALTIME

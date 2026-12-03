@@ -80,13 +80,20 @@ function createInProcessRepo(
         decision
       );
     },
-    awardWin: async (token, groupId, gameId, targetUserId, deltaWins) =>
-      store.awardWin(
+    awardPlacement: async (token, groupId, gameId, targetUserId, place) =>
+      store.awardPlacement(
         store.authenticateToken(token),
         groupId,
         gameId,
         targetUserId,
-        deltaWins
+        place
+      ),
+    awardBatchPlacements: async (token, groupId, gameId, placements) =>
+      store.awardBatchPlacements(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        placements
       ),
     setScoreManual: async (token, groupId, gameId, targetUserId, points) =>
       store.setScoreManual(
@@ -114,6 +121,13 @@ function createInProcessRepo(
       ),
     sendChatMessage: async (token, groupId, message) =>
       store.sendChatMessage(store.authenticateToken(token), groupId, message),
+    editChatMessage: async (token, groupId, messageId, newMessage) =>
+      store.editChatMessage(
+        store.authenticateToken(token),
+        groupId,
+        messageId,
+        newMessage
+      ),
     subscribeToUpdates: (_groupId, onChange) => {
       onSubscribe?.(onChange);
       return () => {};
@@ -227,10 +241,11 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       'accept'
     );
 
-    store.awardWin(marco.user, group.id, 'game-sumbreak', marco.user.id, 1);
-    store.awardWin(marco.user, group.id, 'game-queens', marco.user.id, 2);
-    store.awardWin(marco.user, group.id, 'game-patches', marco.user.id, 1);
-    store.awardWin(marco.user, group.id, 'game-zip', elena.user.id, 1);
+    // Marco: 1° su SumBreak (+3pt) + 1° su Queens (+6pt) + 2° su Patches (+4pt) = 13pt
+    store.awardPlacement(marco.user, group.id, 'game-sumbreak', marco.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-patches', marco.user.id, 2);
+    store.awardPlacement(marco.user, group.id, 'game-zip', elena.user.id, 3); // +2pt
 
     render(<App />);
 
@@ -264,17 +279,17 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.queryByRole('button', { name: /Aggiungi Utente/i })
     ).not.toBeInTheDocument();
 
-    // 4. Disattiva 2 giochi e verifica stabilità durante il polling
+    // 4. Disattiva 2 giochi (Queens -6pt e Patches -4pt) -> Marco scende a 3 pt e resta stabile durante il polling
     await waitFor(() => {
-      expect(screen.getAllByText('7 pt').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('13 pt').length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByRole('switch', { name: /Queens/i }));
     fireEvent.click(screen.getByRole('switch', { name: /Patches/i }));
 
     await waitFor(() => {
-      expect(screen.queryByText('7 pt')).not.toBeInTheDocument();
-      expect(screen.getAllByText('1 pt').length).toBeGreaterThan(0);
+      expect(screen.queryByText('13 pt')).not.toBeInTheDocument();
+      expect(screen.getAllByText('3 pt').length).toBeGreaterThan(0);
     });
 
     await act(async () => {
@@ -292,11 +307,31 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       'aria-checked',
       'false'
     );
-    expect(screen.queryByText('7 pt')).not.toBeInTheDocument();
+    expect(screen.queryByText('13 pt')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Seleziona tutto/i }));
     await waitFor(() => {
-      expect(screen.getAllByText('7 pt').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('13 pt').length).toBeGreaterThan(0);
+    });
+
+    // 5. Verifica in chat @username (NON Nome Cognome) e modifica messaggio entro 15 min
+    const chatInput = screen.getByLabelText(/Messaggio chat di gruppo/i);
+    fireEvent.change(chatInput, { target: { value: 'Ciao a tutti!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Invia messaggio/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('@marco_r')).toBeInTheDocument();
+      expect(screen.getByText('Ciao a tutti!')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Modifica messaggio/i }));
+    const editInput = screen.getByLabelText(/Testo messaggio modificato/i);
+    fireEvent.change(editInput, { target: { value: 'Ciao team aggiornato!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Salva modifica/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Ciao team aggiornato!')).toBeInTheDocument();
+      expect(screen.getByText(/\(modificato\)/i)).toBeInTheDocument();
     });
   });
 
@@ -437,12 +472,21 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.queryByRole('button', { name: /Richiedi modifica punteggi/i })
     ).not.toBeInTheDocument();
 
-    // Anche entrando su Queens, Elena vede il badge Admin e NON il pulsante di richiesta in chat
+    // Anche entrando su Queens, Elena vede il badge Admin, i bottoni Primo/Secondo/Terzo posto e NON il pulsante di richiesta in chat
     fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
     await waitFor(() => {
       expect(
         screen.getByText(/Admin gruppo: puoi aggiornare i punteggi/i)
       ).toBeInTheDocument();
+      expect(
+        screen.getAllByRole('button', { name: /Primo posto \(\+6 pt\)/i }).length
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getAllByRole('button', { name: /Secondo posto \(\+4 pt\)/i }).length
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getAllByRole('button', { name: /Terzo posto \(\+2 pt\)/i }).length
+      ).toBeGreaterThan(0);
     });
     expect(
       screen.queryByRole('button', { name: /Chiedi permesso punteggi in chat/i })

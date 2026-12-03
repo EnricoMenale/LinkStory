@@ -8,6 +8,10 @@ import {
   getDisplayName,
 } from '../src/lib/constants';
 import {
+  getPointsForPlace,
+  resolveDailyPlacementsWithTies,
+} from '../src/lib/scoring';
+import {
   sanitizePlainText,
   validatePointsPerWin,
   validateRegistrationInput,
@@ -17,12 +21,14 @@ import type {
   ChatMessage,
   CreateGameInput,
   CreateGroupInput,
+  DailyPlacementInput,
   Game,
   Group,
   GroupInvitation,
   GroupInvitationStatus,
   GroupSnapshot,
   LoginInput,
+  PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEditGrant,
@@ -32,6 +38,7 @@ import type {
 } from '../src/types/models';
 
 export const TEMP_SCORE_GRANT_DURATION_MS = 15 * 60 * 1000; // 15 minuti
+export const CHAT_EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minuti
 
 interface StoredUser extends User {
   passwordHash: string;
@@ -825,6 +832,15 @@ export class LocalJsonStore {
     this.persist();
   }
 
+  private hydrateMessage(m: ChatMessage): ChatMessage {
+    const author = this.db.users.find((u) => u.id === m.userId);
+    return {
+      ...m,
+      username: author?.username ?? m.username ?? 'utente',
+      userFullName: author ? getDisplayName(author) : m.userFullName,
+    };
+  }
+
   public getGroupSnapshot(actor: User, groupId: string): GroupSnapshot {
     const group = this.requireGroupMember(actor, groupId);
     const hydrated = this.hydrateGroup(group);
@@ -854,7 +870,7 @@ export class LocalJsonStore {
       messages: this.db.messages
         .filter((m) => m.groupId === groupId)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map((m) => ({ ...m })),
+        .map((m) => this.hydrateMessage(m)),
       scoreGrants: activeGrants.map((g) => ({ ...g })),
       pendingGroupInvitations,
     };
@@ -910,6 +926,7 @@ export class LocalJsonStore {
       id: crypto.randomUUID(),
       groupId,
       userId: actor.id,
+      username: actor.username,
       userFullName: getDisplayName(actor),
       message: text,
       createdAt: new Date().toISOString(),
@@ -919,7 +936,7 @@ export class LocalJsonStore {
 
     this.db.messages.push(msg);
     this.persist();
-    return { ...msg };
+    return this.hydrateMessage(msg);
   }
 
   public respondScoreEditRequest(
@@ -987,19 +1004,66 @@ export class LocalJsonStore {
     };
   }
 
-  // ==================== SCORES (GROUP ADMIN OR APPROVED MEMBER ONLY) ====================
+  // ==================== SCORES (PODIO 1°/2°/3° CON PARIMERITO & MANUALE) ====================
 
-  public awardWin(
+  private applyPlacementToUser(
+    groupId: string,
+    game: Game,
+    targetUserId: string,
+    effectiveRank: number,
+    now: string
+  ): ScoreEntry | null {
+    const earned = getPointsForPlace(effectiveRank, game.pointsPerWin);
+    if (earned <= 0) return null;
+
+    let entry = this.db.scores.find(
+      (s) =>
+        s.groupId === groupId &&
+        s.gameId === game.id &&
+        s.userId === targetUserId
+    );
+
+    const addFirst = effectiveRank === 1 ? 1 : 0;
+    const addSecond = effectiveRank === 2 ? 1 : 0;
+    const addThird = effectiveRank === 3 ? 1 : 0;
+
+    if (!entry) {
+      entry = {
+        id: crypto.randomUUID(),
+        groupId,
+        gameId: game.id,
+        userId: targetUserId,
+        wins: addFirst,
+        seconds: addSecond,
+        thirds: addThird,
+        points: earned,
+        updatedAt: now,
+      };
+      this.db.scores.push(entry);
+    } else {
+      entry.wins = (entry.wins ?? 0) + addFirst;
+      entry.seconds = (entry.seconds ?? 0) + addSecond;
+      entry.thirds = (entry.thirds ?? 0) + addThird;
+      entry.points = Math.max(0, entry.points + earned);
+      entry.updatedAt = now;
+    }
+
+    return { ...entry };
+  }
+
+  /**
+   * Assegna direttamente un piazzamento sul podio (1° = Primo posto, 2° = Secondo posto, 3° = Terzo posto)
+   */
+  public awardPlacement(
     actor: User,
     groupId: string,
     gameId: string,
     targetUserId: string,
-    deltaWins: number
+    place: PodiumPlace
   ): ScoreEntry {
     const group = this.requireGroupScoreEditor(actor, groupId);
-
-    if (!Number.isInteger(deltaWins) || deltaWins === 0 || Math.abs(deltaWins) > 50) {
-      throw new AppError('Variazione vittorie non valida.', 400);
+    if (place !== 1 && place !== 2 && place !== 3) {
+      throw new AppError('Piazzamento non valido (scegli 1°, 2° o 3° posto).', 400);
     }
 
     const game = this.db.games.find((g) => g.id === gameId);
@@ -1007,37 +1071,79 @@ export class LocalJsonStore {
       throw new AppError('Gioco non trovato.', 404);
     }
     const targetUser = this.db.users.find((u) => u.id === targetUserId);
-    if (!targetUser || targetUser.role === 'admin' || !group.memberIds.includes(targetUserId)) {
+    if (
+      !targetUser ||
+      targetUser.role === 'admin' ||
+      !group.memberIds.includes(targetUserId)
+    ) {
       throw new AppError('Giocatore non presente nel gruppo selezionato.', 404);
     }
 
-    let entry = this.db.scores.find(
-      (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
+    const now = new Date().toISOString();
+    const updated = this.applyPlacementToUser(
+      groupId,
+      game,
+      targetUserId,
+      place,
+      now
+    )!;
+    this.persist();
+    return updated;
+  }
+
+  /**
+   * Assegna un'intera classifica giornaliera gestendo automaticamente i parimerito:
+   * es. se due giocatori sono a parimerito al 1° posto, entrambi prendono il punteggio del 1° (3 o 6 pt)
+   * e il giocatore subito dopo prende il punteggio del 3° posto (1 o 2 pt); dal 4° in giù 0 pt.
+   */
+  public awardBatchPlacements(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    placements: DailyPlacementInput[]
+  ): ScoreEntry[] {
+    const group = this.requireGroupScoreEditor(actor, groupId);
+    const game = this.db.games.find((g) => g.id === gameId);
+    if (!game) {
+      throw new AppError('Gioco non trovato.', 404);
+    }
+    if (!Array.isArray(placements) || placements.length === 0) {
+      throw new AppError('Seleziona almeno un piazzamento sul podio.', 400);
+    }
+
+    for (const item of placements) {
+      const targetUser = this.db.users.find((u) => u.id === item.userId);
+      if (
+        !targetUser ||
+        targetUser.role === 'admin' ||
+        !group.memberIds.includes(item.userId)
+      ) {
+        throw new AppError('Uno dei giocatori selezionati non fa parte del gruppo.', 404);
+      }
+    }
+
+    const resolved = resolveDailyPlacementsWithTies(
+      placements,
+      game.pointsPerWin
     );
     const now = new Date().toISOString();
+    const updatedEntries: ScoreEntry[] = [];
 
-    if (!entry) {
-      const wins = Math.max(0, deltaWins);
-      entry = {
-        id: crypto.randomUUID(),
+    for (const award of resolved) {
+      const updated = this.applyPlacementToUser(
         groupId,
-        gameId,
-        userId: targetUserId,
-        wins,
-        points: wins * game.pointsPerWin,
-        updatedAt: now,
-      };
-      this.db.scores.push(entry);
-    } else {
-      const nextPoints = Math.max(0, entry.points + deltaWins * game.pointsPerWin);
-      const nextWins = Math.max(0, entry.wins + deltaWins);
-      entry.points = nextPoints;
-      entry.wins = nextPoints === 0 ? 0 : nextWins;
-      entry.updatedAt = now;
+        game,
+        award.userId,
+        award.effectiveRank,
+        now
+      );
+      if (updated) {
+        updatedEntries.push(updated);
+      }
     }
 
     this.persist();
-    return { ...entry };
+    return updatedEntries;
   }
 
   public setScoreManual(
@@ -1067,7 +1173,6 @@ export class LocalJsonStore {
       (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
     );
     const now = new Date().toISOString();
-    const estimatedWins = Math.floor(points / game.pointsPerWin);
 
     if (!entry) {
       entry = {
@@ -1075,14 +1180,20 @@ export class LocalJsonStore {
         groupId,
         gameId,
         userId: targetUserId,
-        wins: estimatedWins,
+        wins: 0,
+        seconds: 0,
+        thirds: 0,
         points,
         updatedAt: now,
       };
       this.db.scores.push(entry);
     } else {
       entry.points = points;
-      entry.wins = estimatedWins;
+      if (points === 0) {
+        entry.wins = 0;
+        entry.seconds = 0;
+        entry.thirds = 0;
+      }
       entry.updatedAt = now;
     }
 
@@ -1190,6 +1301,7 @@ export class LocalJsonStore {
       id: crypto.randomUUID(),
       groupId,
       userId: actor.id,
+      username: actor.username,
       userFullName: getDisplayName(actor),
       message: sanitized.text,
       createdAt: new Date().toISOString(),
@@ -1198,6 +1310,46 @@ export class LocalJsonStore {
 
     this.db.messages.push(message);
     this.persist();
-    return { ...message };
+    return this.hydrateMessage(message);
+  }
+
+  public editChatMessage(
+    actor: User,
+    groupId: string,
+    messageId: string,
+    rawNewMessage: string,
+    nowMs = Date.now()
+  ): ChatMessage {
+    this.requireGroupMember(actor, groupId);
+    const msg = this.db.messages.find(
+      (m) => m.id === messageId && m.groupId === groupId
+    );
+    if (!msg) {
+      throw new AppError('Messaggio non trovato.', 404);
+    }
+    if (msg.userId !== actor.id) {
+      throw new AppError('Puoi modificare solo i messaggi inviati da te.', 403);
+    }
+    if ((msg.kind ?? 'text') !== 'text') {
+      throw new AppError('Questo messaggio non è modificabile.', 400);
+    }
+
+    const elapsedMs = nowMs - Date.parse(msg.createdAt);
+    if (elapsedMs > CHAT_EDIT_WINDOW_MS) {
+      throw new AppError(
+        "Tempo scaduto: puoi modificare un messaggio solo entro 15 minuti dall'invio.",
+        403
+      );
+    }
+
+    const sanitized = sanitizePlainText(rawNewMessage, 1000);
+    if (!sanitized.valid || !sanitized.text) {
+      throw new AppError(sanitized.error ?? 'Messaggio non valido.', 400);
+    }
+
+    msg.message = sanitized.text;
+    msg.editedAt = new Date(nowMs).toISOString();
+    this.persist();
+    return this.hydrateMessage(msg);
   }
 }

@@ -4,11 +4,13 @@ import type {
   ChatMessage,
   CreateGameInput,
   CreateGroupInput,
+  DailyPlacementInput,
   Game,
   Group,
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
@@ -226,19 +228,33 @@ export class SupabaseRepository implements LinkStoryRepository {
     });
   }
 
-  async awardWin(
+  async awardPlacement(
     token: string,
     groupId: string,
     gameId: string,
     targetUserId: string,
-    deltaWins: number
+    place: PodiumPlace
   ): Promise<ScoreEntry> {
-    return this.rpc<ScoreEntry>('ls_award_win', {
+    return this.rpc<ScoreEntry>('ls_award_placement', {
       p_token: token,
       p_group_id: groupId,
       p_game_id: gameId,
       p_target_user_id: targetUserId,
-      p_delta_wins: deltaWins,
+      p_place: place,
+    });
+  }
+
+  async awardBatchPlacements(
+    token: string,
+    groupId: string,
+    gameId: string,
+    placements: DailyPlacementInput[]
+  ): Promise<ScoreEntry[]> {
+    return this.rpc<ScoreEntry[]>('ls_award_batch_placements', {
+      p_token: token,
+      p_group_id: groupId,
+      p_game_id: gameId,
+      p_placements: placements,
     });
   }
 
@@ -299,6 +315,20 @@ export class SupabaseRepository implements LinkStoryRepository {
       p_token: token,
       p_group_id: groupId,
       p_message: message,
+    });
+  }
+
+  async editChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string,
+    newMessage: string
+  ): Promise<ChatMessage> {
+    return this.rpc<ChatMessage>('ls_edit_chat_message', {
+      p_token: token,
+      p_group_id: groupId,
+      p_message_id: messageId,
+      p_new_message: newMessage,
     });
   }
 

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_GAMES_SEED } from '../src/lib/constants';
-import { computeLeaderboard, getPlayableMembers } from '../src/lib/scoring';
+import {
+  computeLeaderboard,
+  getPlayableMembers,
+  getPointsForPlace,
+  resolveDailyPlacementsWithTies,
+} from '../src/lib/scoring';
 import type { Game, ScoreEntry, User } from '../src/types/models';
 
 const now = '2026-01-01T10:00:00.000Z';
@@ -136,5 +141,51 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
     expect(rows[1].barWidthPercent).toBe(50);
     // Minimo visivo del 4% garantito per punteggi > 0 o quando maxScore > 0
     expect(rows[2].barWidthPercent).toBe(4);
+  });
+
+  it('assegna 3/2/1/0 pt per i giochi base e 6/4/2/0 pt per i giochi da peso 2, gestendo il parimerito al 1° posto', () => {
+    // Giochi peso 1 (SumBreak, Wend): 3, 2, 1, 0
+    expect([1, 2, 3, 4].map((p) => getPointsForPlace(p, 1))).toEqual([
+      3, 2, 1, 0,
+    ]);
+    // Giochi peso 2 (Queens, Patches, Zip): 6, 4, 2, 0
+    expect([1, 2, 3, 4].map((p) => getPointsForPlace(p, 2))).toEqual([
+      6, 4, 2, 0,
+    ]);
+
+    // Parimerito al 1° posto su gioco peso 1:
+    // u1 e u2 prendono entrambi 3 pt, u3 (subito dopo) prende il punteggio del 3° posto (1 pt)!
+    const tiedWeight1 = resolveDailyPlacementsWithTies(
+      [
+        { userId: 'u1', place: 1 },
+        { userId: 'u2', place: 1 },
+        { userId: 'u3', place: 2 },
+      ],
+      1
+    );
+    expect(
+      tiedWeight1.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
+    ).toEqual([
+      ['u1', 1, 3],
+      ['u2', 1, 3],
+      ['u3', 3, 1],
+    ]);
+
+    // Parimerito al 1° posto su gioco peso 2 (Queens): 6 pt, 6 pt e 2 pt al successivo
+    const tiedWeight2 = resolveDailyPlacementsWithTies(
+      [
+        { userId: 'u1', place: 1 },
+        { userId: 'u2', place: 1 },
+        { userId: 'u3', place: 2 },
+      ],
+      2
+    );
+    expect(
+      tiedWeight2.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
+    ).toEqual([
+      ['u1', 1, 6],
+      ['u2', 1, 6],
+      ['u3', 3, 2],
+    ]);
   });
 });

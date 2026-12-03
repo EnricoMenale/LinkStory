@@ -7,6 +7,7 @@ import {
   KeyRound,
   LogOut,
   MessageSquareText,
+  Pencil,
   Plus,
   Send,
   ShieldOff,
@@ -20,6 +21,8 @@ import { getPlayableMembers } from '../lib/scoring';
 import { sanitizePlainText } from '../lib/validation';
 import type { ChatMessage, Group, ScoreEditGrant, User } from '../types/models';
 
+const CHAT_EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minuti
+
 interface RightPanelProps {
   currentUser: User;
   groups: Group[];
@@ -32,6 +35,7 @@ interface RightPanelProps {
   onOpenManageMembers: () => void;
   onLeaveGroup: (groupId: string) => Promise<void>;
   onSendMessage: (message: string) => Promise<void>;
+  onEditMessage: (messageId: string, newMessage: string) => Promise<void>;
   onRequestScorePermission: () => Promise<void>;
   onRespondScoreRequest: (
     messageId: string,
@@ -75,6 +79,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onOpenManageMembers,
   onLeaveGroup,
   onSendMessage,
+  onEditMessage,
   onRequestScorePermission,
   onRespondScoreRequest,
 }) => {
@@ -85,6 +90,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [respondingId, setRespondingId] = useState<string | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
+
+  // Modifica messaggio (consentita solo entro 15 minuti dall'invio)
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -174,6 +185,38 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       );
     } finally {
       setSending(false);
+    }
+  };
+
+  const startEditingMessage = (msg: ChatMessage) => {
+    setChatWarning(null);
+    setEditingMsgId(msg.id);
+    setEditingText(msg.message);
+  };
+
+  const cancelEditingMessage = () => {
+    setEditingMsgId(null);
+    setEditingText('');
+  };
+
+  const submitEditMessage = async (messageId: string) => {
+    setChatWarning(null);
+    const check = sanitizePlainText(editingText, 1000);
+    if (!check.valid || !check.text) {
+      setChatWarning(check.error ?? 'Inserisci un messaggio di testo valido.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await onEditMessage(messageId, check.text);
+      setEditingMsgId(null);
+      setEditingText('');
+    } catch (err) {
+      setChatWarning(
+        err instanceof Error ? err.message : 'Impossibile modificare il messaggio.'
+      );
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -324,7 +367,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         )}
       </section>
 
-      {/* SEZIONE INFERIORE: CHAT DI GRUPPO (SOLO TESTO + RICHIESTE PUNTEGGI) */}
+      {/* SEZIONE INFERIORE: CHAT DI GRUPPO (@username + modifica entro 15 min) */}
       <section
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
@@ -343,7 +386,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </div>
           </div>
 
-          {/* Pulsante / Stato permesso temporaneo per i non-amministratori del gruppo */}
+          {/* Pulsante / Stato permesso temporaneo SOLO per i non-amministratori del gruppo */}
           {activeGroup && !isGroupAdmin && (
             <div>
               {myActiveGrant ? (
@@ -387,6 +430,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           ) : (
             messages.map((msg) => {
               const isMine = msg.userId === currentUser.id;
+              const authorHandle = `@${msg.username || 'utente'}`;
 
               if (msg.kind === 'score_request') {
                 const isStillActive =
@@ -406,7 +450,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     <div className="flex items-center justify-between gap-2 text-[10px]">
                       <span className="inline-flex items-center gap-1 font-bold text-queens-lavenderDeep">
                         <KeyRound className="h-3 w-3" />
-                        <span>{msg.userFullName}</span>
+                        <span>{authorHandle}</span>
                       </span>
                       <span className="text-queens-muted">
                         {formatTime(msg.createdAt)}
@@ -492,29 +536,90 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 );
               }
 
+              const canStillEdit =
+                isMine &&
+                nowMs - Date.parse(msg.createdAt) <= CHAT_EDIT_WINDOW_MS;
+              const isEditingThis = editingMsgId === msg.id;
+
               return (
                 <div
                   key={msg.id}
                   className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[90%] rounded-2xl px-3 py-2 text-xs shadow-sm border ${
+                    className={`max-w-[92%] rounded-2xl px-3 py-2 text-xs shadow-sm border ${
                       isMine
                         ? 'bg-queens-skySoft border-queens-sky/60 text-queens-ink rounded-br-sm'
                         : 'bg-queens-canvas border-queens-border text-queens-ink rounded-bl-sm'
                     }`}
                   >
-                    <div className="mb-0.5 flex items-center justify-between gap-3 text-[10px]">
-                      <span className="font-bold text-queens-ink">
-                        {msg.userFullName}
+                    <div className="mb-0.5 flex items-center justify-between gap-2.5 text-[10px]">
+                      <span className="font-bold text-queens-skyDeep">
+                        {authorHandle}
                       </span>
-                      <span className="text-queens-muted">
-                        {formatTime(msg.createdAt)}
-                      </span>
+                      <div className="flex items-center gap-1.5 text-queens-muted">
+                        <span>
+                          {formatTime(msg.createdAt)}
+                          {msg.editedAt ? ' · (modificato)' : ''}
+                        </span>
+                        {canStillEdit && !isEditingThis && (
+                          <button
+                            type="button"
+                            onClick={() => startEditingMessage(msg)}
+                            className="rounded p-0.5 text-queens-muted hover:bg-white/80 hover:text-queens-skyDeep"
+                            title="Modifica messaggio (disponibile entro 15 min dall'invio)"
+                            aria-label="Modifica messaggio"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">
-                      {msg.message}
-                    </p>
+
+                    {isEditingThis ? (
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          onPaste={handlePaste}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void submitEditMessage(msg.id);
+                            } else if (e.key === 'Escape') {
+                              cancelEditingMessage();
+                            }
+                          }}
+                          maxLength={1000}
+                          aria-label="Testo messaggio modificato"
+                          className="w-full min-w-[160px] rounded-lg border border-queens-sky bg-white px-2 py-1 text-xs text-queens-ink outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingEdit || !editingText.trim()}
+                          onClick={() => void submitEditMessage(msg.id)}
+                          className="rounded-lg bg-queens-sageDeep p-1 text-white hover:opacity-90 disabled:opacity-50"
+                          title="Salva modifica"
+                          aria-label="Salva modifica"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelEditingMessage}
+                          className="rounded-lg bg-slate-200 p-1 text-slate-700 hover:bg-slate-300"
+                          title="Annulla modifica"
+                          aria-label="Annulla modifica"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">
+                        {msg.message}
+                      </p>
+                    )}
                   </div>
                 </div>
               );

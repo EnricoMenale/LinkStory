@@ -28,16 +28,22 @@ import {
   ManageGroupMembersModal,
 } from './components/AdminModals';
 import { isGroupAdminUser } from './lib/constants';
-import { computeLeaderboard } from './lib/scoring';
+import {
+  computeLeaderboard,
+  formatGamePointsScale,
+  getPointsForPlace,
+} from './lib/scoring';
 import { getRepository } from './repositories';
 import type {
   CreateGameInput,
+  DailyPlacementInput,
   Game,
   Group,
   GroupInvitation,
   GroupSnapshot,
   LeaderboardRow,
   LoginInput,
+  PodiumPlace,
   RegisterInput,
   User,
 } from './types/models';
@@ -289,10 +295,33 @@ export function App() {
   };
 
   // ==================== HANDLERS PUNTEGGI GRUPPO ====================
-  const handleAwardWin = async (targetUserId: string, deltaWins: number) => {
+  const handleAwardPlacement = async (
+    targetUserId: string,
+    place: PodiumPlace
+  ) => {
     if (!token || !activeGroupId || activeView === 'overall') return;
-    await repo.awardWin(token, activeGroupId, activeView, targetUserId, deltaWins);
+    await repo.awardPlacement(
+      token,
+      activeGroupId,
+      activeView,
+      targetUserId,
+      place
+    );
     await refreshSnapshot();
+  };
+
+  const handleAwardBatchPlacements = async (
+    placements: DailyPlacementInput[]
+  ) => {
+    if (!token || !activeGroupId || activeView === 'overall') return;
+    await repo.awardBatchPlacements(
+      token,
+      activeGroupId,
+      activeView,
+      placements
+    );
+    await refreshSnapshot();
+    showToast('Classifica di giornata registrata!');
   };
 
   const handleManualScore = async (targetUserId: string, points: number) => {
@@ -400,6 +429,16 @@ export function App() {
     if (!token || !activeGroupId) return;
     await repo.sendChatMessage(token, activeGroupId, message);
     await refreshSnapshot();
+  };
+
+  const handleEditChatMessage = async (
+    messageId: string,
+    newMessage: string
+  ) => {
+    if (!token || !activeGroupId) return;
+    await repo.editChatMessage(token, activeGroupId, messageId, newMessage);
+    await refreshSnapshot();
+    showToast('Messaggio modificato!');
   };
 
   const handleRequestScorePermission = async () => {
@@ -624,7 +663,7 @@ export function App() {
                         {g.name}
                       </p>
                       <p className="text-xs text-queens-muted">
-                        Peso: +{g.pointsPerWin} pt / vittoria
+                        Scala podio: {formatGamePointsScale(g.pointsPerWin)}
                       </p>
                     </div>
                   </div>
@@ -738,18 +777,23 @@ export function App() {
                                 backgroundColor: `${activeGame.accentColor}66`,
                               }}
                             >
-                              {activeGame.pointsPerWin} pt / vittoria
+                              {formatGamePointsScale(activeGame.pointsPerWin)}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-queens-muted">
                           {activeGame
-                            ? `Ogni 1° posto su ${activeGame.name} vale ${
+                            ? `1° posto: ${getPointsForPlace(
+                                1,
                                 activeGame.pointsPerWin
-                              } ${
-                                activeGame.pointsPerWin === 1 ? 'punto' : 'punti'
-                              }.`
-                            : 'Somma automatica ponderata dei punti ottenuti nei giochi selezionati.'}
+                              )} pt · 2° posto: ${getPointsForPlace(
+                                2,
+                                activeGame.pointsPerWin
+                              )} pt · 3° posto: ${getPointsForPlace(
+                                3,
+                                activeGame.pointsPerWin
+                              )} pt · dal 4°: 0 pt`
+                            : 'Somma automatica dei punti ottenuti nei giochi selezionati.'}
                         </p>
                       </div>
                     </div>
@@ -857,7 +901,8 @@ export function App() {
                         canEditScores={canEditActiveGroupScores}
                         reactions={snapshot?.reactions ?? []}
                         comments={snapshot?.comments ?? []}
-                        onAwardWin={handleAwardWin}
+                        onAwardPlacement={handleAwardPlacement}
+                        onAwardBatchPlacements={handleAwardBatchPlacements}
                         onManualScore={handleManualScore}
                         onToggleReaction={handleToggleReaction}
                         onOpenInteractions={(row) =>
@@ -888,6 +933,7 @@ export function App() {
                   onOpenManageMembers={() => setManageMembersOpen(true)}
                   onLeaveGroup={handleLeaveGroup}
                   onSendMessage={handleSendChatMessage}
+                  onEditMessage={handleEditChatMessage}
                   onRequestScorePermission={handleRequestScorePermission}
                   onRespondScoreRequest={handleRespondScoreRequest}
                 />

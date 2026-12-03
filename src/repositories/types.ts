@@ -3,11 +3,13 @@ import type {
   ChatMessage,
   CreateGameInput,
   CreateGroupInput,
+  DailyPlacementInput,
   Game,
   Group,
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
@@ -79,13 +81,19 @@ export interface LinkStoryRepository {
   ): Promise<void>;
 
   // Scores (Group Admin or temporarily approved member)
-  awardWin(
+  awardPlacement(
     token: string,
     groupId: string,
     gameId: string,
     targetUserId: string,
-    deltaWins: number
+    place: PodiumPlace
   ): Promise<ScoreEntry>;
+  awardBatchPlacements(
+    token: string,
+    groupId: string,
+    gameId: string,
+    placements: DailyPlacementInput[]
+  ): Promise<ScoreEntry[]>;
   setScoreManual(
     token: string,
     groupId: string,
@@ -115,6 +123,12 @@ export interface LinkStoryRepository {
     token: string,
     groupId: string,
     message: string
+  ): Promise<ChatMessage>;
+  editChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string,
+    newMessage: string
   ): Promise<ChatMessage>;
 
   // Realtime / Live Sync subscription

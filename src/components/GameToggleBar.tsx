@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check, RotateCcw } from 'lucide-react';
+import { formatGamePointsScale } from '../lib/scoring';
 import type { Game } from '../types/models';
 
 interface GameToggleBarProps {
@@ -84,7 +85,7 @@ export const GameToggleBar: React.FC<GameToggleBarProps> = ({
                   backgroundColor: active ? `${game.accentColor}55` : '#E2E8F0',
                 }}
               >
-                {game.pointsPerWin} pt
+                {formatGamePointsScale(game.pointsPerWin)}
               </span>
               {active && <Check className="h-3.5 w-3.5 text-queens-sageDeep" />}
             </button>

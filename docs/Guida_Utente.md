@@ -19,7 +19,7 @@ Aprendo il link per la prima volta vedrai la schermata iniziale riservata con le
 ### Come registrarsi
 1. Seleziona **Registrati**.
 2. Compila tutti i campi obbligatori:
-   * **Nome** e **Cognome** *(mostrati nelle classifiche, nel podio, nelle reazioni e nella chat)*.
+   * **Nome** e **Cognome** *(mostrati nelle classifiche, nel podio e nelle reazioni; nella chat compare invece `@username`)*.
    * **Username**:
      * Deve iniziare con una lettera (`A-Z` o `a-z`).
      * Deve contenere **almeno 3 lettere**.
@@ -63,20 +63,22 @@ Ogni gruppo su LinkStory è **completamente privato**: solo i membri effettivi d
 
 ---
 
-## 4. Come Funzionano i Punteggi e i Filtri Parziali
+## 4. Come Funzionano i Punteggi, il Parimerito e i Filtri Parziali
 
-Il punteggio premia chi conquista il **1° posto** nei puzzle giornalieri di LinkedIn, con un peso proporzionato al gioco:
+Il punteggio premia i **primi 3 classificati** di ciascun puzzle giornaliero di LinkedIn, mentre dal 4° posto in giù si ottengono **0 punti**:
 
-* **1 punto per vittoria (1° posto):**
-  * **SumBreak** → `+1 pt`
-  * **Wend** → `+1 pt`
-* **2 punti per vittoria (1° posto):**
-  * **Queens** → `+2 pt`
-  * **Patches** → `+2 pt`
-  * **Zip** → `+2 pt`
+* **Giochi a scala base (`3 / 2 / 1 pt`):**
+  * **SumBreak** → `1°: 3 pt` · `2°: 2 pt` · `3°: 1 pt` · `altri: 0 pt`
+  * **Wend** → `1°: 3 pt` · `2°: 2 pt` · `3°: 1 pt` · `altri: 0 pt`
+* **Giochi a scala doppia (`6 / 4 / 2 pt`):**
+  * **Queens** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
+  * **Patches** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
+  * **Zip** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
+
+* **Regola del parimerito:** se due giocatori arrivano a parimerito al **1° posto**, entrambi prendono il punteggio pieno del primo (`3 pt` oppure `6 pt`) e il giocatore subito dopo prende direttamente il punteggio del **3° posto** (`1 pt` oppure `2 pt`).
 
 ### Classifica Generale e Filtri Toggle
-* **Singoli Giochi** (menu a sinistra): mostrano il podio Top 3 e le barre proporzionali del singolo gioco, con punti totali e numero di vittorie.
+* **Singoli Giochi** (menu a sinistra): mostrano il podio Top 3 e le barre proporzionali del singolo gioco, con punti totali e riepilogo dei podi ottenuti (`🥇 · 🥈 · 🥉`).
 * **Classifica Generale** (prima voce a sinistra): calcola automaticamente la somma dei punti ottenuti nei vari giochi.
 * **Punteggi parziali con i Toggle:** sotto il podio della Classifica Generale puoi cliccare sui pulsanti dei singoli giochi per attivarli o disattivarli e vedere subito la classifica parziale dei soli giochi scelti. La tua selezione resta attiva finché non la modifichi o clicchi **`Seleziona tutto`**.
 
@@ -85,9 +87,9 @@ Il punteggio premia chi conquista il **1° posto** nei puzzle giornalieri di Lin
 ## 5. Chi Aggiorna i Punteggi e Richiesta Permesso in Chat
 
 ### Se sei responsabile del gruppo (fondatore o co-responsabile nominato)
-Entrando nella sezione di un singolo gioco (es. *Queens* o *SumBreak*), trovi direttamente sotto ogni giocatore i controlli rapidi (senza bisogno di inviare richieste in chat):
-* **`🏆 +1 Vittoria (+X pt)`** per assegnare con un clic la vittoria del giorno;
-* **`-X pt`** o **`Modifica`** per correggere eventuali errori.
+Entrando nella sezione di un singolo gioco (es. *Queens* o *SumBreak*), hai a disposizione:
+* Su ciascun giocatore i pulsanti rapidi **`🥇 Primo posto`**, **`🥈 Secondo posto`**, **`🥉 Terzo posto`** e **`Modifica`** (per eventuali correzioni manuali);
+* In cima alla lista il pannello **`Assegna con parimerito`**, che calcola e assegna in automatico i punti dell'intera giornata gestendo eventuali parimerito.
 
 ### Se sei un partecipante normale e vuoi aggiornare i punteggi
 Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente di inserire i punteggi di giornata:
@@ -101,4 +103,7 @@ Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente
 ## 6. Reazioni ai Punteggi, Commenti e Chat Solo Testo
 
 * **Reazioni e Commenti sui punteggi:** su ogni riga della classifica puoi cliccare un'emoji (`🔥`, `👑`, `👏`, `😂`, `🤯`, `💀`) oppure aprire il pop-up **`Commenta`** per vedere chi ha reagito e lasciare un messaggio dedicato a quel punteggio.
-* **Chat del Gruppo (solo testo):** nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo. La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).
+* **Chat del Gruppo (`@username` e modifica entro 15 minuti):**
+  * Nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo; ogni messaggio mostra **`@username`** del mittente.
+  * Puoi **modificare un tuo messaggio entro 15 minuti dall'invio** cliccando l'icona della matita sul messaggio.
+  * La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).

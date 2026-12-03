@@ -38,6 +38,8 @@ export interface ScoreEntry {
   gameId: string;
   userId: string;
   wins: number;
+  seconds?: number;
+  thirds?: number;
   points: number;
   updatedAt: string;
 }
@@ -73,9 +75,11 @@ export interface ChatMessage {
   id: string;
   groupId: string;
   userId: string;
+  username: string;
   userFullName: string;
   message: string;
   createdAt: string;
+  editedAt?: string;
   kind?: ChatMessageKind;
   requestStatus?: ScoreRequestStatus;
   approvedUntil?: string;
@@ -124,8 +128,17 @@ export interface LeaderboardRow {
   fullName: string;
   points: number;
   wins: number;
+  seconds: number;
+  thirds: number;
   rank: number;
   barWidthPercent: number;
+}
+
+export type PodiumPlace = 1 | 2 | 3;
+
+export interface DailyPlacementInput {
+  userId: string;
+  place: PodiumPlace;
 }
 
 export interface CreateGameInput {

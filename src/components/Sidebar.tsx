@@ -1,5 +1,6 @@
 import React from 'react';
 import { Trophy } from 'lucide-react';
+import { formatGamePointsScale } from '../lib/scoring';
 import type { Game } from '../types/models';
 
 interface SidebarProps {
@@ -84,10 +85,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
               <span className="min-w-0 flex-1 truncate">{game.name}</span>
               <span
-                className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold text-queens-ink border border-black/5"
+                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold text-queens-ink border border-black/5"
                 style={{ backgroundColor: `${game.accentColor}55` }}
+                title={`1°: ${3 * game.pointsPerWin} pt · 2°: ${2 * game.pointsPerWin} pt · 3°: ${game.pointsPerWin} pt`}
               >
-                +{game.pointsPerWin} pt
+                {formatGamePointsScale(game.pointsPerWin)}
               </span>
             </button>
           );

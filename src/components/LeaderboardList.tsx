@@ -1,10 +1,17 @@
-import React, { useState } from 'react';
-import { Check, Crown, MessageCircle, Minus, Pencil, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Crown, ListOrdered, MessageCircle, Pencil, X } from 'lucide-react';
 import { REACTION_EMOJIS } from '../lib/constants';
-import { formatPointsLabel, formatWinsLabel } from '../lib/scoring';
+import {
+  formatPodiumSummary,
+  formatPointsLabel,
+  getPointsForPlace,
+  resolveDailyPlacementsWithTies,
+} from '../lib/scoring';
 import type {
+  DailyPlacementInput,
   Game,
   LeaderboardRow,
+  PodiumPlace,
   ScoreComment,
   ScoreReaction,
   User,
@@ -18,7 +25,8 @@ interface LeaderboardListProps {
   canEditScores: boolean;
   reactions: ScoreReaction[];
   comments: ScoreComment[];
-  onAwardWin: (targetUserId: string, deltaWins: number) => Promise<void>;
+  onAwardPlacement: (targetUserId: string, place: PodiumPlace) => Promise<void>;
+  onAwardBatchPlacements: (placements: DailyPlacementInput[]) => Promise<void>;
   onManualScore: (targetUserId: string, points: number) => Promise<void>;
   onToggleReaction: (targetUserId: string, emoji: string) => Promise<void>;
   onOpenInteractions: (row: LeaderboardRow) => void;
@@ -32,7 +40,8 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   canEditScores,
   reactions,
   comments,
-  onAwardWin,
+  onAwardPlacement,
+  onAwardBatchPlacements,
   onManualScore,
   onToggleReaction,
   onOpenInteractions,
@@ -41,16 +50,63 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [manualValue, setManualValue] = useState<string>('');
 
+  // Pannello assegnazione classifica giornaliera (con calcolo automatico parimerito)
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [draftPlaces, setDraftPlaces] = useState<Record<string, PodiumPlace | null>>({});
+  const [batchBusy, setBatchBusy] = useState(false);
+
   const contextGameId = activeGame ? activeGame.id : 'overall';
   const barColor = activeGame ? activeGame.accentColor : '#9CBCF8';
 
-  const handleAward = async (userId: string, delta: number) => {
-    const key = `${userId}-${delta}`;
+  const firstPts = activeGame ? getPointsForPlace(1, activeGame.pointsPerWin) : 0;
+  const secondPts = activeGame ? getPointsForPlace(2, activeGame.pointsPerWin) : 0;
+  const thirdPts = activeGame ? getPointsForPlace(3, activeGame.pointsPerWin) : 0;
+
+  const resolvedPreview = useMemo(() => {
+    if (!activeGame) return new Map<string, { effectiveRank: number; pointsAwarded: number }>();
+    const inputs: DailyPlacementInput[] = [];
+    for (const [userId, place] of Object.entries(draftPlaces)) {
+      if (place === 1 || place === 2 || place === 3) {
+        inputs.push({ userId, place });
+      }
+    }
+    const resolved = resolveDailyPlacementsWithTies(inputs, activeGame.pointsPerWin);
+    const map = new Map<string, { effectiveRank: number; pointsAwarded: number }>();
+    for (const r of resolved) {
+      map.set(r.userId, {
+        effectiveRank: r.effectiveRank,
+        pointsAwarded: r.pointsAwarded,
+      });
+    }
+    return map;
+  }, [draftPlaces, activeGame]);
+
+  const handleSinglePlacement = async (userId: string, place: PodiumPlace) => {
+    const key = `${userId}-place-${place}`;
     setBusyKey(key);
     try {
-      await onAwardWin(userId, delta);
+      await onAwardPlacement(userId, place);
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleConfirmBatch = async () => {
+    const inputs: DailyPlacementInput[] = [];
+    for (const [userId, place] of Object.entries(draftPlaces)) {
+      if (place === 1 || place === 2 || place === 3) {
+        inputs.push({ userId, place });
+      }
+    }
+    if (inputs.length === 0) return;
+
+    setBatchBusy(true);
+    try {
+      await onAwardBatchPlacements(inputs);
+      setDraftPlaces({});
+      setBatchOpen(false);
+    } finally {
+      setBatchBusy(false);
     }
   };
 
@@ -77,6 +133,123 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
 
   return (
     <section aria-label="Classifica dettagliata" className="space-y-3">
+      {/* Pannello rapido Classifica di Giornata con gestione automatica Parimerito */}
+      {canEditScores && activeGame && (
+        <div className="rounded-2xl border border-queens-sky/70 bg-queens-skySoft/45 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ListOrdered className="h-4 w-4 text-queens-skyDeep" />
+              <div>
+                <p className="text-xs font-bold text-queens-ink">
+                  Assegna Podio del Giorno (gestione automatica parimerito)
+                </p>
+                <p className="text-[11px] text-queens-muted">
+                  Se due giocatori sono a parimerito al 1° posto (+{firstPts} pt), il successivo prende automaticamente il 3° posto (+{thirdPts} pt).
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBatchOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-xl border border-queens-sky bg-white px-3 py-1.5 text-xs font-bold text-queens-skyDeep transition hover:bg-queens-skySoft"
+            >
+              <span>{batchOpen ? 'Chiudi pannello' : 'Assegna con parimerito'}</span>
+              {batchOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+
+          {batchOpen && (
+            <div className="mt-3 space-y-2 border-t border-queens-sky/40 pt-3">
+              {rows.map((r) => {
+                const chosen = draftPlaces[r.user.id] ?? null;
+                const preview = resolvedPreview.get(r.user.id);
+                return (
+                  <div
+                    key={r.user.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-queens-border bg-white px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-queens-ink">
+                        {r.fullName}
+                      </span>
+                      {preview && (
+                        <span className="ml-2 inline-flex items-center rounded-full bg-queens-sageSoft border border-queens-sage px-2 py-0.5 text-[10px] font-bold text-queens-sageDeep">
+                          {preview.effectiveRank <= 3
+                            ? `${preview.effectiveRank}° effettivo → +${preview.pointsAwarded} pt`
+                            : `${preview.effectiveRank}° effettivo → 0 pt`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {([1, 2, 3] as const).map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() =>
+                            setDraftPlaces((prev) => ({
+                              ...prev,
+                              [r.user.id]: prev[r.user.id] === p ? null : p,
+                            }))
+                          }
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                            chosen === p
+                              ? p === 1
+                                ? 'border-amber-400 bg-amber-100 text-amber-900'
+                                : p === 2
+                                ? 'border-slate-400 bg-slate-200 text-slate-900'
+                                : 'border-orange-300 bg-orange-100 text-orange-900'
+                              : 'border-queens-border bg-queens-canvas text-queens-muted hover:text-queens-ink'
+                          }`}
+                        >
+                          {p === 1 ? '🥇 1°' : p === 2 ? '🥈 2°' : '🥉 3°'}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftPlaces((prev) => ({ ...prev, [r.user.id]: null }))
+                        }
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                          chosen === null
+                            ? 'border-queens-sky/60 bg-queens-skySoft text-queens-skyDeep'
+                            : 'border-queens-border bg-white text-queens-muted hover:text-queens-ink'
+                        }`}
+                      >
+                        0 pt
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDraftPlaces({})}
+                  className="rounded-xl border border-queens-border bg-white px-3 py-1.5 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
+                >
+                  Azzera selezione
+                </button>
+                <button
+                  type="button"
+                  disabled={batchBusy || resolvedPreview.size === 0}
+                  onClick={() => void handleConfirmBatch()}
+                  className="rounded-xl bg-queens-sageDeep px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                >
+                  {batchBusy ? 'Salvataggio...' : 'Conferma risultati del giorno'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {rows.map((row) => {
         const rowReactions = reactions.filter(
           (r) => r.gameId === contextGameId && r.targetUserId === row.user.id
@@ -142,7 +315,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   </div>
                   {activeGame && (
                     <p className="text-[11px] text-queens-muted">
-                      {formatWinsLabel(row.wins)} · {activeGame.pointsPerWin} pt/vittoria
+                      {formatPodiumSummary(row.wins, row.seconds, row.thirds)}
                     </p>
                   )}
                 </div>
@@ -155,7 +328,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               </div>
             </div>
 
-            {/* Barra orizzontale proporzionale anti-overflow (contenitore 100% fisso) */}
+            {/* Barra orizzontale proporzionale anti-overflow */}
             <div className="mt-3 w-full overflow-hidden rounded-full bg-queens-canvas h-3 border border-queens-border/80">
               <div
                 className="h-full rounded-full transition-all duration-500 ease-out"
@@ -167,27 +340,34 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               />
             </div>
 
-            {/* Controlli Rapidi Punteggi: visibili all'Admin del gruppo o a un membro temporaneamente autorizzato */}
+            {/* Bottoni rapidi Primo / Secondo / Terzo posto per Amministratore del gruppo */}
             {canEditScores && activeGame && (
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-queens-border/70 pt-2.5">
                 <button
                   type="button"
                   disabled={busyKey !== null}
-                  onClick={() => handleAward(row.user.id, 1)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3 py-1.5 text-xs font-bold text-queens-sageDeep transition hover:bg-queens-sage/50 disabled:opacity-50"
+                  onClick={() => void handleSinglePlacement(row.user.id, 1)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
                 >
-                  <span>🏆 +1 Vittoria (+{activeGame.pointsPerWin} pt)</span>
+                  <span>🥇 Primo posto (+{firstPts} pt)</span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={busyKey !== null || row.points === 0}
-                  onClick={() => handleAward(row.user.id, -1)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-queens-border bg-queens-canvas px-2.5 py-1.5 text-xs font-semibold text-queens-muted transition hover:border-queens-coral/50 hover:bg-queens-coralSoft hover:text-queens-coralDeep disabled:opacity-40"
-                  title={`Rimuovi ${activeGame.pointsPerWin} pt`}
+                  disabled={busyKey !== null}
+                  onClick={() => void handleSinglePlacement(row.user.id, 2)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-200 disabled:opacity-50"
                 >
-                  <Minus className="h-3 w-3" />
-                  <span>{activeGame.pointsPerWin} pt</span>
+                  <span>🥈 Secondo posto (+{secondPts} pt)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleSinglePlacement(row.user.id, 3)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 transition hover:bg-orange-100 disabled:opacity-50"
+                >
+                  <span>🥉 Terzo posto (+{thirdPts} pt)</span>
                 </button>
 
                 {!isEditing ? (
@@ -212,7 +392,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => saveManualEdit(row.user.id)}
+                      onClick={() => void saveManualEdit(row.user.id)}
                       className="rounded-lg bg-queens-sageDeep p-1 text-white hover:opacity-90"
                       title="Salva punteggio"
                     >
@@ -240,7 +420,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     <button
                       key={emoji}
                       type="button"
-                      onClick={() => onToggleReaction(row.user.id, emoji)}
+                      onClick={() => void onToggleReaction(row.user.id, emoji)}
                       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
                         stat.userReacted
                           ? 'border-queens-skyDeep bg-queens-skySoft font-bold text-queens-skyDeep'
