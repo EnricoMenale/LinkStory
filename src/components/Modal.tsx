@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { usePreferences } from '../lib/preferences';
 
 interface ModalProps {
   open: boolean;
@@ -18,6 +19,8 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidthClass = 'max-w-md',
   children,
 }) => {
+  const { tr } = usePreferences();
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -31,7 +34,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ls-modal-title"
@@ -58,7 +61,7 @@ export const Modal: React.FC<ModalProps> = ({
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-queens-muted transition-colors hover:bg-slate-200/60 hover:text-queens-ink"
-            aria-label="Chiudi finestra"
+            aria-label={tr('Chiudi finestra', 'Close dialog')}
           >
             <X className="h-4 w-4" />
           </button>

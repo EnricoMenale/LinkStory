@@ -1,5 +1,6 @@
 import React from 'react';
 import { Trophy } from 'lucide-react';
+import { usePreferences } from '../lib/preferences';
 import { formatGamePointsScale } from '../lib/scoring';
 import type { Game } from '../types/models';
 
@@ -14,13 +15,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   onSelectView,
 }) => {
+  const { tr } = usePreferences();
+
   return (
     <aside
-      aria-label="Navigazione giochi"
+      aria-label={tr('Navigazione giochi', 'Games navigation')}
       className="flex flex-col rounded-2xl border border-queens-border bg-white p-3 shadow-card"
     >
       <p className="px-2.5 pb-2 pt-1 text-[11px] font-bold uppercase tracking-wider text-queens-muted">
-        Classifiche
+        {tr('Classifiche', 'Leaderboards')}
       </p>
 
       <nav className="space-y-1">
@@ -44,9 +47,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Trophy className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="truncate">Classifica Generale</div>
+            <div className="truncate">
+              {tr('Classifica Generale', 'Overall Leaderboard')}
+            </div>
             <div className="text-[11px] font-normal text-queens-muted">
-              Somma ponderata
+              {tr('Somma ponderata', 'Weighted total')}
             </div>
           </div>
         </button>
@@ -54,7 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="my-2 border-t border-queens-border" />
 
         <p className="px-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-queens-muted">
-          Singoli Giochi ({games.length})
+          {tr('Singoli Giochi', 'Individual Games')} ({games.length})
         </p>
 
         {games.map((game) => {
@@ -87,7 +92,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span
                 className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold text-queens-ink border border-black/5"
                 style={{ backgroundColor: `${game.accentColor}55` }}
-                title={`1°: ${3 * game.pointsPerWin} pt · 2°: ${2 * game.pointsPerWin} pt · 3°: ${game.pointsPerWin} pt`}
+                title={`1st: ${3 * game.pointsPerWin} pt · 2nd: ${2 * game.pointsPerWin} pt · 3rd: ${game.pointsPerWin} pt`}
               >
                 {formatGamePointsScale(game.pointsPerWin)}
               </span>

@@ -9,6 +9,7 @@ Benvenuto su **LinkStory**, la Web App per tenere traccia delle sfide giornalier
 LinkStory funziona direttamente dal browser tramite il link che hai ricevuto: **non richiede alcuna installazione**.
 
 * Sotto il modulo di accesso trovi il pulsante **`Come funziona LinkStory?`**, che apre in qualsiasi momento un breve riepilogo illustrato del funzionamento della pagina.
+* Sia nella schermata iniziale di Login sia nella barra in alto accanto al tuo nome e alla casella inviti trovi i due selettori rapidi sincronizzati per **Tema (`☀️` Light / `🌙` Dark)** e **Lingua (`🇮🇹` Italiano / `🇺🇸` English)**.
 
 ---
 
@@ -106,7 +107,7 @@ Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente
 * **Reazioni e Commenti sui punteggi:** su ogni riga della classifica puoi cliccare un'emoji (`🔥`, `👑`, `👏`, `😂`, `🤯`, `💀`) oppure aprire il pop-up **`Commenta`** per vedere chi ha reagito e lasciare un messaggio dedicato a quel punteggio.
 * **Chat del Gruppo (`@username`, avvisi punteggi e modifica entro 15 minuti):**
   * Nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo; ogni messaggio mostra **`@username`** del mittente.
-  * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**.
+  * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**. Sopra ogni avviso (o serie consecutiva di avvisi) tutti i membri trovano il pulsante **`Nascondi avvisi`** / **`Mostra avvisi`** per leggere comodamente solo i messaggi degli utenti.
   * Puoi **modificare un tuo messaggio entro 15 minuti dall'invio** cliccando l'icona della matita sul messaggio.
   * I responsabili del gruppo vedono su ogni singolo messaggio o avviso una piccola tendina con **`Elimina`**, che rimuove definitivamente il messaggio per tutti i partecipanti.
   * La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).

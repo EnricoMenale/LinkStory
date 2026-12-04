@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Send } from 'lucide-react';
 import { Modal } from './Modal';
 import { REACTION_EMOJIS } from '../lib/constants';
+import { usePreferences } from '../lib/preferences';
 import { formatPointsLabel } from '../lib/scoring';
 import { sanitizePlainText } from '../lib/validation';
 import type {
@@ -23,9 +24,9 @@ interface ScoreInteractionsModalProps {
   onAddComment: (targetUserId: string, message: string) => Promise<void>;
 }
 
-function formatDateTime(iso: string): string {
+function formatDateTime(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat('it-IT', {
+    return new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -47,11 +48,14 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
   onToggleReaction,
   onAddComment,
 }) => {
+  const { lang, tr } = usePreferences();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (!row) return null;
+
+  const locale = lang === 'en' ? 'en-US' : 'it-IT';
 
   const groupedReactions = REACTION_EMOJIS.map((emoji) => {
     const items = reactions.filter((r) => r.emoji === emoji);
@@ -67,7 +71,9 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
     setError(null);
     const check = sanitizePlainText(text, 400);
     if (!check.valid || !check.text) {
-      setError(check.error ?? 'Scrivi un messaggio valido.');
+      setError(
+        check.error ?? tr('Scrivi un messaggio valido.', 'Write a valid message.')
+      );
       return;
     }
 
@@ -76,7 +82,11 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
       await onAddComment(row.user.id, check.text);
       setText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore durante l\'invio.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr("Errore durante l'invio.", 'Error sending comment.')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -87,13 +97,13 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
       open={open}
       onClose={onClose}
       title={`${row.fullName} — ${formatPointsLabel(row.points)}`}
-      subtitle={`Reazioni e commenti · ${sectionLabel}`}
+      subtitle={`${tr('Reazioni e commenti', 'Reactions & comments')} · ${sectionLabel}`}
       maxWidthClass="max-w-lg"
     >
       {/* Barra rapida reazioni */}
       <div className="mb-4">
         <p className="mb-2 text-xs font-bold uppercase tracking-wider text-queens-muted">
-          Reazioni al punteggio
+          {tr('Reazioni al punteggio', 'Score reactions')}
         </p>
         <div className="flex flex-wrap gap-1.5">
           {groupedReactions.map(({ emoji, items, userReacted }) => (
@@ -133,12 +143,15 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
       {/* Lista commenti */}
       <div className="mb-4">
         <p className="mb-2 text-xs font-bold uppercase tracking-wider text-queens-muted">
-          Messaggi ({comments.length})
+          {tr('Messaggi', 'Comments')} ({comments.length})
         </p>
         <div className="max-h-56 space-y-2 overflow-y-auto ls-scroll pr-1">
           {comments.length === 0 ? (
             <p className="rounded-xl border border-dashed border-queens-border bg-queens-canvas/60 px-3 py-4 text-center text-xs text-queens-muted">
-              Nessun messaggio ancora. Scrivi il primo commento su questo punteggio!
+              {tr(
+                'Nessun messaggio ancora. Scrivi il primo commento su questo punteggio!',
+                'No comments yet. Be the first to comment on this score!'
+              )}
             </p>
           ) : (
             comments.map((c) => (
@@ -148,7 +161,9 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-bold text-queens-ink">{c.userFullName}</span>
-                  <span className="text-queens-muted">{formatDateTime(c.createdAt)}</span>
+                  <span className="text-queens-muted">
+                    {formatDateTime(c.createdAt, locale)}
+                  </span>
                 </div>
                 <p className="mt-1 whitespace-pre-wrap break-words text-xs text-queens-ink">
                   {c.message}
@@ -170,7 +185,10 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={400}
-            placeholder="Scrivi un messaggio su questo punteggio..."
+            placeholder={tr(
+              'Scrivi un messaggio su questo punteggio...',
+              'Write a comment on this score...'
+            )}
             className="flex-1 rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-xs text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40"
           />
           <button
@@ -179,7 +197,7 @@ export const ScoreInteractionsModal: React.FC<ScoreInteractionsModalProps> = ({
             className="inline-flex items-center gap-1 rounded-xl bg-queens-skyDeep px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
-            <span>Invia</span>
+            <span>{tr('Invia', 'Send')}</span>
           </button>
         </div>
       </form>

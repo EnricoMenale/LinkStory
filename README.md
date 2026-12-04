@@ -6,7 +6,7 @@ Web App leggera, responsive e accessibile tramite link da qualsiasi dispositivo 
 
 ## Funzionalità Principali
 
-* **Auth Gate & Guida Rapida al Login:** schermata iniziale riservata (**Accedi** / **Registrati**) con validazione rigorosa di username/password e pop-up esplicativo **`Come funziona LinkStory?`** subito sotto il form.
+* **Auth Gate, Tema `Light`/`Dark` (`☀️`/`🌙`) & Lingua `IT`/`EN` (`🇮🇹`/`🇺🇸`):** schermata iniziale riservata (**Accedi** / **Registrati**) con validazione rigorosa di username/password, pop-up esplicativo **`Come funziona LinkStory?`** e selettori rapidi sincronizzati per **Tema Scuro/Chiaro** e **Lingua Italiano/Inglese US** coerenti tra Login e Home.
 * **Privacy Totale dei Gruppi:** nessuno può vedere gruppi di cui non fa parte — **nemmeno l'Admin di sistema** vede i gruppi, le classifiche o le chat degli utenti.
 * **Ruolo Amministratore del Gruppo, Casella Posta Inviti & Gestione Membri:**
   * Qualsiasi utente registrato può creare un gruppo diventandone **Amministratore del gruppo**.
@@ -22,7 +22,7 @@ Web App leggera, responsive e accessibile tramite link da qualsiasi dispositivo 
   * Bottoni rapidi **`Primo posto`**, **`Secondo posto`**, **`Terzo posto`** e pannello **`Assegna con parimerito`** con regola del parimerito denso (tutti quelli a parimerito valgono una posizione: possono esserci più primi, più secondi e più terzi nello stesso giorno).
   * **Banner di congratulazioni a scorrimento (effetto Pac-Man)** sopra il podio con frasi simpatiche dinamiche rivolte al leader della classifica.
   * Somma automatica nella **Classifica Generale** con filtri toggle persistenti durante la sessione e pulsante **`Seleziona tutto`**.
-* **Chat di Gruppo Solo Testo & Avvisi Automatici:** visualizza **`@username`** dei mittenti, mostra avvisi automatici **`@username ha modificato il punteggio di ... da x a y`** ad ogni modifica punteggi, consente la modifica dei propri messaggi **entro 15 minuti dall'invio** e permette agli amministratori del gruppo di eliminare definitivamente singoli messaggi o avvisi tramite una piccola tendina (**`Elimina`**).
+* **Chat di Gruppo Solo Testo & Avvisi Raggruppabili:** visualizza **`@username`** dei mittenti, mostra avvisi automatici **`@username ha modificato il punteggio di ... da x a y`** raggruppati in serie comprimibili per tutti con **`Nascondi avvisi`** / **`Mostra avvisi`**, consente la modifica dei propri messaggi **entro 15 minuti dall'invio** e permette agli amministratori del gruppo di eliminare definitivamente singoli messaggi o avvisi tramite tendina (**`Elimina`**).
 
 ---
 

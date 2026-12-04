@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check, RotateCcw } from 'lucide-react';
+import { usePreferences } from '../lib/preferences';
 import { formatGamePointsScale } from '../lib/scoring';
 import type { Game } from '../types/models';
 
@@ -16,21 +17,28 @@ export const GameToggleBar: React.FC<GameToggleBarProps> = ({
   onToggleGame,
   onSelectAll,
 }) => {
+  const { isDark, tr } = usePreferences();
   const allSelected =
     games.length > 0 && games.every((g) => selectedGameIds.includes(g.id));
 
   return (
     <section
-      aria-label="Filtra giochi nella Classifica Generale"
+      aria-label={tr(
+        'Filtra giochi nella Classifica Generale',
+        'Filter games in the Overall Leaderboard'
+      )}
       className="rounded-2xl border border-queens-border bg-queens-canvas/75 p-3.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider text-queens-ink">
-            Filtra per giochi ({selectedGameIds.length}/{games.length})
+            {tr('Filtra per giochi', 'Filter by games')} ({selectedGameIds.length}/{games.length})
           </h3>
           <p className="text-[11px] text-queens-muted">
-            Attiva o disattiva i giochi per ricalcolare subito podio e classifica parziale.
+            {tr(
+              'Attiva o disattiva i giochi per ricalcolare subito podio e classifica parziale.',
+              'Toggle games on or off to instantly recalculate the partial podium and leaderboard.'
+            )}
           </p>
         </div>
 
@@ -45,7 +53,7 @@ export const GameToggleBar: React.FC<GameToggleBarProps> = ({
           }`}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          <span>Seleziona tutto</span>
+          <span>{tr('Seleziona tutto', 'Select all')}</span>
         </button>
       </div>
 
@@ -80,9 +88,13 @@ export const GameToggleBar: React.FC<GameToggleBarProps> = ({
               />
               <span>{game.name}</span>
               <span
-                className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-queens-ink"
                 style={{
-                  backgroundColor: active ? `${game.accentColor}55` : '#E2E8F0',
+                  backgroundColor: active
+                    ? `${game.accentColor}55`
+                    : isDark
+                    ? 'rgba(71, 85, 105, 0.7)'
+                    : '#E2E8F0',
                 }}
               >
                 {formatGamePointsScale(game.pointsPerWin)}

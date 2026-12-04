@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Crown, ListOrdered, MessageCircle, Pencil, X } from 'lucide-react';
 import { REACTION_EMOJIS } from '../lib/constants';
+import { usePreferences } from '../lib/preferences';
 import {
   formatPodiumSummary,
   formatPointsLabel,
@@ -46,11 +47,11 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   onToggleReaction,
   onOpenInteractions,
 }) => {
+  const { tr } = usePreferences();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [manualValue, setManualValue] = useState<string>('');
 
-  // Pannello assegnazione classifica giornaliera (con calcolo automatico parimerito)
   const [batchOpen, setBatchOpen] = useState(false);
   const [draftPlaces, setDraftPlaces] = useState<Record<string, PodiumPlace | null>>({});
   const [batchBusy, setBatchBusy] = useState(false);
@@ -132,7 +133,10 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   }
 
   return (
-    <section aria-label="Classifica dettagliata" className="space-y-3">
+    <section
+      aria-label={tr('Classifica dettagliata', 'Detailed leaderboard')}
+      className="space-y-3"
+    >
       {/* Pannello rapido Classifica di Giornata con gestione automatica Parimerito */}
       {canEditScores && activeGame && (
         <div className="rounded-2xl border border-queens-sky/70 bg-queens-skySoft/45 p-3.5">
@@ -141,10 +145,16 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               <ListOrdered className="h-4 w-4 text-queens-skyDeep" />
               <div>
                 <p className="text-xs font-bold text-queens-ink">
-                  Assegna Podio del Giorno (gestione automatica parimerito)
+                  {tr(
+                    'Assegna Podio del Giorno (gestione automatica parimerito)',
+                    'Assign Daily Podium (automatic tie handling)'
+                  )}
                 </p>
                 <p className="text-[11px] text-queens-muted">
-                  Ogni parimerito vale una posizione: puoi assegnare più 1° (+{firstPts} pt), più 2° (+{secondPts} pt) e più 3° (+{thirdPts} pt) nello stesso giorno.
+                  {tr(
+                    `Ogni parimerito vale una posizione: puoi assegnare più 1° (+${firstPts} pt), più 2° (+${secondPts} pt) e più 3° (+${thirdPts} pt) nello stesso giorno.`,
+                    `Every tied group counts as one place: you can assign multiple 1st (+${firstPts} pt), 2nd (+${secondPts} pt), and 3rd (+${thirdPts} pt) on the same day.`
+                  )}
                 </p>
               </div>
             </div>
@@ -154,7 +164,11 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               onClick={() => setBatchOpen((prev) => !prev)}
               className="inline-flex items-center gap-1 rounded-xl border border-queens-sky bg-white px-3 py-1.5 text-xs font-bold text-queens-skyDeep transition hover:bg-queens-skySoft"
             >
-              <span>{batchOpen ? 'Chiudi pannello' : 'Assegna con parimerito'}</span>
+              <span>
+                {batchOpen
+                  ? tr('Chiudi pannello', 'Close panel')
+                  : tr('Assegna con parimerito', 'Assign with ties')}
+              </span>
               {batchOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -180,8 +194,14 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                       {preview && (
                         <span className="ml-2 inline-flex items-center rounded-full bg-queens-sageSoft border border-queens-sage px-2 py-0.5 text-[10px] font-bold text-queens-sageDeep">
                           {preview.effectiveRank <= 3
-                            ? `${preview.effectiveRank}° effettivo → +${preview.pointsAwarded} pt`
-                            : `${preview.effectiveRank}° effettivo → 0 pt`}
+                            ? tr(
+                                `${preview.effectiveRank}° effettivo → +${preview.pointsAwarded} pt`,
+                                `Effective #${preview.effectiveRank} → +${preview.pointsAwarded} pt`
+                              )
+                            : tr(
+                                `${preview.effectiveRank}° effettivo → 0 pt`,
+                                `Effective #${preview.effectiveRank} → 0 pt`
+                              )}
                         </span>
                       )}
                     </div>
@@ -207,7 +227,11 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                               : 'border-queens-border bg-queens-canvas text-queens-muted hover:text-queens-ink'
                           }`}
                         >
-                          {p === 1 ? '🥇 1°' : p === 2 ? '🥈 2°' : '🥉 3°'}
+                          {p === 1
+                            ? tr('🥇 1°', '🥇 1st')
+                            : p === 2
+                            ? tr('🥈 2°', '🥈 2nd')
+                            : tr('🥉 3°', '🥉 3rd')}
                         </button>
                       ))}
                       <button
@@ -234,7 +258,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   onClick={() => setDraftPlaces({})}
                   className="rounded-xl border border-queens-border bg-white px-3 py-1.5 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
                 >
-                  Azzera selezione
+                  {tr('Azzera selezione', 'Clear selection')}
                 </button>
                 <button
                   type="button"
@@ -242,7 +266,12 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   onClick={() => void handleConfirmBatch()}
                   className="rounded-xl bg-queens-sageDeep px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                 >
-                  {batchBusy ? 'Salvataggio...' : 'Conferma risultati del giorno'}
+                  {batchBusy
+                    ? tr('Salvataggio...', 'Saving...')
+                    : tr(
+                        'Conferma risultati del giorno',
+                        'Confirm daily results'
+                      )}
                 </button>
               </div>
             </div>
@@ -300,16 +329,16 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     </span>
                     {row.user.id === currentUser.id && (
                       <span className="rounded-full bg-queens-skySoft px-2 py-0.5 text-[10px] font-bold text-queens-skyDeep">
-                        Tu
+                        {tr('Tu', 'You')}
                       </span>
                     )}
                     {isRowGroupAdmin && (
                       <span
                         className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800"
-                        title="Amministratore del gruppo"
+                        title={tr('Amministratore del gruppo', 'Group administrator')}
                       >
                         <Crown className="h-2.5 w-2.5" />
-                        Admin gruppo
+                        {tr('Admin gruppo', 'Group admin')}
                       </span>
                     )}
                   </div>
@@ -336,7 +365,10 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   width: `${row.barWidthPercent}%`,
                   backgroundColor: barColor,
                 }}
-                aria-label={`Barra punteggio ${row.fullName}: ${row.points} punti`}
+                aria-label={tr(
+                  `Barra punteggio ${row.fullName}: ${row.points} punti`,
+                  `Score bar for ${row.fullName}: ${row.points} points`
+                )}
               />
             </div>
 
@@ -349,7 +381,12 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   onClick={() => void handleSinglePlacement(row.user.id, 1)}
                   className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
                 >
-                  <span>🥇 Primo posto (+{firstPts} pt)</span>
+                  <span>
+                    {tr(
+                      `🥇 Primo posto (+${firstPts} pt)`,
+                      `🥇 1st place (+${firstPts} pt)`
+                    )}
+                  </span>
                 </button>
 
                 <button
@@ -358,7 +395,12 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   onClick={() => void handleSinglePlacement(row.user.id, 2)}
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-200 disabled:opacity-50"
                 >
-                  <span>🥈 Secondo posto (+{secondPts} pt)</span>
+                  <span>
+                    {tr(
+                      `🥈 Secondo posto (+${secondPts} pt)`,
+                      `🥈 2nd place (+${secondPts} pt)`
+                    )}
+                  </span>
                 </button>
 
                 <button
@@ -367,7 +409,12 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   onClick={() => void handleSinglePlacement(row.user.id, 3)}
                   className="inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 transition hover:bg-orange-100 disabled:opacity-50"
                 >
-                  <span>🥉 Terzo posto (+{thirdPts} pt)</span>
+                  <span>
+                    {tr(
+                      `🥉 Terzo posto (+${thirdPts} pt)`,
+                      `🥉 3rd place (+${thirdPts} pt)`
+                    )}
+                  </span>
                 </button>
 
                 {!isEditing ? (
@@ -377,7 +424,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl border border-queens-border bg-white px-2.5 py-1.5 text-xs font-semibold text-queens-muted transition hover:border-queens-sky hover:text-queens-skyDeep"
                   >
                     <Pencil className="h-3 w-3" />
-                    <span>Modifica</span>
+                    <span>{tr('Modifica', 'Edit')}</span>
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sky bg-queens-skySoft/60 px-2 py-1">
@@ -388,13 +435,16 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                       value={manualValue}
                       onChange={(e) => setManualValue(e.target.value)}
                       className="w-16 rounded-lg border border-queens-border bg-white px-2 py-0.5 text-xs font-bold text-queens-ink outline-none"
-                      aria-label={`Modifica punteggio manuale di ${row.fullName}`}
+                      aria-label={tr(
+                        `Modifica punteggio manuale di ${row.fullName}`,
+                        `Edit manual score for ${row.fullName}`
+                      )}
                     />
                     <button
                       type="button"
                       onClick={() => void saveManualEdit(row.user.id)}
                       className="rounded-lg bg-queens-sageDeep p-1 text-white hover:opacity-90"
-                      title="Salva punteggio"
+                      title={tr('Salva punteggio', 'Save score')}
                     >
                       <Check className="h-3.5 w-3.5" />
                     </button>
@@ -402,7 +452,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                       type="button"
                       onClick={() => setEditingUserId(null)}
                       className="rounded-lg bg-slate-200 p-1 text-slate-700 hover:bg-slate-300"
-                      title="Annulla"
+                      title={tr('Annulla', 'Cancel')}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -428,7 +478,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                           ? 'border-queens-border bg-queens-canvas text-queens-ink hover:border-queens-sky'
                           : 'border-transparent bg-transparent text-queens-muted opacity-70 hover:border-queens-border hover:bg-queens-canvas hover:opacity-100'
                       }`}
-                      title={`Reagisci con ${emoji}`}
+                      title={tr(`Reagisci con ${emoji}`, `React with ${emoji}`)}
                     >
                       <span>{emoji}</span>
                       {stat.count > 0 && (
@@ -448,11 +498,13 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                 <span>
                   {rowComments.length > 0
                     ? `${rowComments.length} ${
-                        rowComments.length === 1 ? 'messaggio' : 'messaggi'
+                        rowComments.length === 1
+                          ? tr('messaggio', 'comment')
+                          : tr('messaggi', 'comments')
                       }`
                     : activeEmojis.length > 0
-                    ? 'Dettagli & commenti'
-                    : 'Commenta'}
+                    ? tr('Dettagli & commenti', 'Details & comments')
+                    : tr('Commenta', 'Comment')}
                 </span>
               </button>
             </div>

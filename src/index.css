@@ -3,6 +3,71 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --q-canvas: 249 250 252;        /* #F9FAFC */
+    --q-surface: 255 255 255;       /* #FFFFFF */
+    --q-border: 229 233 242;        /* #E5E9F2 */
+    --q-ink: 30 36 51;              /* #1E2433 */
+    --q-muted: 85 96 120;           /* #556078 */
+    --q-sky: 156 188 248;           /* #9CBCF8 */
+    --q-sky-soft: 237 243 254;      /* #EDF3FE */
+    --q-sky-deep: 44 91 181;        /* #2C5BB5 */
+    --q-sage: 188 220 164;          /* #BCDCA4 */
+    --q-sage-soft: 241 248 236;     /* #F1F8EC */
+    --q-sage-deep: 63 110 46;       /* #3F6E2E */
+    --q-lemon: 232 240 148;         /* #E8F094 */
+    --q-lemon-soft: 250 252 235;    /* #FAFCEB */
+    --q-lemon-deep: 109 115 21;     /* #6D7315 */
+    --q-peach: 244 204 152;         /* #F4CC98 */
+    --q-peach-soft: 253 245 235;    /* #FDF5EB */
+    --q-peach-deep: 150 90 22;      /* #965A16 */
+    --q-lavender: 180 164 220;      /* #B4A4DC */
+    --q-lavender-soft: 243 240 250; /* #F3F0FA */
+    --q-lavender-deep: 89 66 145;   /* #594291 */
+    --q-rose: 212 160 188;          /* #D4A0BC */
+    --q-rose-soft: 249 240 245;     /* #F9F0F5 */
+    --q-rose-deep: 132 63 101;      /* #843F65 */
+    --q-coral: 236 128 100;         /* #EC8064 */
+    --q-coral-soft: 253 240 236;    /* #FDF0EC */
+    --q-coral-deep: 166 60 33;      /* #A63C21 */
+    --q-stone: 184 176 160;         /* #B8B0A0 */
+    --q-stone-soft: 245 243 239;    /* #F5F3EF */
+    --q-gray-soft: 220 220 220;     /* #DCDCDC */
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --q-canvas: 15 23 42;           /* #0F172A */
+    --q-surface: 30 41 59;          /* #1E293B */
+    --q-border: 51 65 85;           /* #334155 */
+    --q-ink: 241 245 249;           /* #F1F5F9 */
+    --q-muted: 148 163 184;         /* #94A3B8 */
+    --q-sky: 96 165 250;            /* #60A5FA */
+    --q-sky-soft: 30 58 95;         /* #1E3A5F */
+    --q-sky-deep: 147 197 253;      /* #93C5FD */
+    --q-sage: 110 200 132;          /* #6EC884 */
+    --q-sage-soft: 24 58 44;        /* #183A2C */
+    --q-sage-deep: 134 239 172;     /* #86EFAC */
+    --q-lemon: 218 202 88;          /* #DACA58 */
+    --q-lemon-soft: 58 54 24;       /* #3A3618 */
+    --q-lemon-deep: 253 224 71;     /* #FDE047 */
+    --q-peach: 245 178 108;         /* #F5B26C */
+    --q-peach-soft: 66 44 24;       /* #422C18 */
+    --q-peach-deep: 253 186 116;    /* #FDBA74 */
+    --q-lavender: 167 139 250;      /* #A78BFA */
+    --q-lavender-soft: 49 38 82;    /* #312652 */
+    --q-lavender-deep: 216 180 254; /* #D8B4FE */
+    --q-rose: 232 145 190;          /* #E891BE */
+    --q-rose-soft: 68 34 56;        /* #442238 */
+    --q-rose-deep: 249 168 212;     /* #F9A8D4 */
+    --q-coral: 248 113 113;         /* #F87171 */
+    --q-coral-soft: 69 30 34;       /* #451E22 */
+    --q-coral-deep: 252 165 165;    /* #FCA5A5 */
+    --q-stone: 148 163 184;
+    --q-stone-soft: 30 41 59;
+    --q-gray-soft: 51 65 85;
+  }
+
   html,
   body,
   #root {
@@ -10,16 +75,112 @@
   }
 
   body {
-    background-color: #F9FAFC;
-    color: #1E2433;
+    background-color: rgb(var(--q-canvas));
+    color: rgb(var(--q-ink));
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
+}
+
+/* Adattamento uniforme superfici bianche e badge in Dark Mode */
+html.dark .bg-white {
+  background-color: #1E293B !important;
+}
+html.dark .bg-white\/95 {
+  background-color: rgba(30, 41, 59, 0.95) !important;
+}
+html.dark .bg-white\/90 {
+  background-color: rgba(30, 41, 59, 0.9) !important;
+}
+html.dark .bg-white\/80 {
+  background-color: rgba(30, 41, 59, 0.8) !important;
+}
+html.dark .bg-white\/70 {
+  background-color: rgba(30, 41, 59, 0.7) !important;
+}
+html.dark .to-white {
+  --tw-gradient-to: #1E293B var(--tw-gradient-to-position) !important;
+}
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/75,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/95 {
+  background-color: rgba(120, 83, 22, 0.28) !important;
+}
+html.dark .via-amber-50\/95 {
+  --tw-gradient-via: rgba(92, 64, 18, 0.45) !important;
+}
+html.dark .bg-amber-100 {
+  background-color: rgba(146, 100, 24, 0.38) !important;
+}
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-800 {
+  color: #FDE68A !important;
+}
+html.dark .text-amber-800\/75 {
+  color: rgba(253, 230, 138, 0.75) !important;
+}
+html.dark .border-amber-300,
+html.dark .border-amber-300\/80,
+html.dark .border-amber-200,
+html.dark .border-amber-200\/90 {
+  border-color: rgba(217, 155, 38, 0.45) !important;
+}
+html.dark .bg-slate-100,
+html.dark .bg-slate-100\/80 {
+  background-color: rgba(51, 65, 85, 0.75) !important;
+}
+html.dark .bg-slate-200 {
+  background-color: rgba(71, 85, 105, 0.85) !important;
+}
+html.dark .text-slate-700,
+html.dark .text-slate-800,
+html.dark .text-slate-900 {
+  color: #E2E8F0 !important;
+}
+html.dark .border-slate-300,
+html.dark .border-slate-400 {
+  border-color: rgba(100, 116, 139, 0.6) !important;
+}
+html.dark .bg-orange-50,
+html.dark .bg-orange-100 {
+  background-color: rgba(124, 58, 26, 0.35) !important;
+}
+html.dark .text-orange-800,
+html.dark .text-orange-900 {
+  color: #FDBA74 !important;
+}
+html.dark .border-orange-200,
+html.dark .border-orange-300 {
+  border-color: rgba(234, 138, 72, 0.45) !important;
+}
+/* Pulsanti primari con testo bianco leggibile anche in dark mode */
+html.dark .bg-queens-skyDeep.text-white {
+  background-color: #2563EB !important;
+  color: #FFFFFF !important;
+}
+html.dark .bg-queens-sageDeep.text-white {
+  background-color: #16A34A !important;
+  color: #FFFFFF !important;
+}
+html.dark .bg-queens-lavenderDeep.text-white {
+  background-color: #7C3AED !important;
+  color: #FFFFFF !important;
+}
+html.dark .bg-queens-coralDeep.text-white {
+  background-color: #DC2626 !important;
+  color: #FFFFFF !important;
 }
 
 /* Scrollbar discreta compatibile con Chrome, Safari e Firefox */
 .ls-scroll {
   scrollbar-width: thin;
   scrollbar-color: #CBD5E1 transparent;
+}
+
+html.dark .ls-scroll {
+  scrollbar-color: #475569 transparent;
 }
 
 .ls-scroll::-webkit-scrollbar {
@@ -34,6 +195,10 @@
 .ls-scroll::-webkit-scrollbar-thumb {
   background-color: #CBD5E1;
   border-radius: 9999px;
+}
+
+html.dark .ls-scroll::-webkit-scrollbar-thumb {
+  background-color: #475569;
 }
 
 .ls-scroll::-webkit-scrollbar-thumb:hover {

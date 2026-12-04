@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Modal } from './Modal';
 import { QUEENS_PALETTE, getDisplayName, isGroupAdminUser } from '../lib/constants';
+import { usePreferences } from '../lib/preferences';
 import {
   validatePointsPerWin,
   validateRegistrationInput,
@@ -71,6 +72,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
   onClose,
   onCreateGame,
 }) => {
+  const { tr } = usePreferences();
   const [name, setName] = useState('');
   const [weightMode, setWeightMode] = useState<'1' | '2' | 'custom'>('1');
   const [customWeight, setCustomWeight] = useState('3');
@@ -90,7 +92,12 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setError('Seleziona un file immagine (PNG, JPG, WebP o SVG).');
+      setError(
+        tr(
+          'Seleziona un file immagine (PNG, JPG, WebP o SVG).',
+          'Please select an image file (PNG, JPG, WebP or SVG).'
+        )
+      );
       return;
     }
     setError(null);
@@ -98,7 +105,11 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
       const dataUrl = await resizeImageToDataUrl(file);
       setIconUrl(dataUrl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore nel caricamento icona.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Errore nel caricamento icona.', 'Error uploading icon.')
+      );
     }
   };
 
@@ -107,12 +118,14 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
     setError(null);
 
     if (!name.trim()) {
-      setError('Inserisci il nome del gioco.');
+      setError(tr('Inserisci il nome del gioco.', 'Please enter the game name.'));
       return;
     }
     const weightCheck = validatePointsPerWin(resolvedPoints);
     if (!weightCheck.valid) {
-      setError(weightCheck.error ?? 'Peso punti non valido.');
+      setError(
+        weightCheck.error ?? tr('Peso punti non valido.', 'Invalid point scale.')
+      );
       return;
     }
 
@@ -131,7 +144,9 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Errore nella creazione del gioco.'
+        err instanceof Error
+          ? err.message
+          : tr('Errore nella creazione del gioco.', 'Error creating game.')
       );
     } finally {
       setLoading(false);
@@ -142,8 +157,11 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Aggiungi Nuovo Gioco"
-      subtitle="Il nuovo gioco sarà disponibile per tutti i gruppi nella sidebar, nella Classifica Generale e nei filtri toggle."
+      title={tr('Aggiungi Nuovo Gioco', 'Add New Game')}
+      subtitle={tr(
+        'Il nuovo gioco sarà disponibile per tutti i gruppi nella sidebar, nella Classifica Generale e nei filtri toggle.',
+        'The new game will be available to all groups in the sidebar, Overall Leaderboard, and toggle filters.'
+      )}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -158,7 +176,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
             htmlFor="new-game-name"
             className="mb-1 block text-xs font-semibold text-queens-ink"
           >
-            Nome del gioco *
+            {tr('Nome del gioco *', 'Game name *')}
           </label>
           <input
             id="new-game-name"
@@ -174,7 +192,10 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
 
         <div>
           <span className="mb-1.5 block text-xs font-semibold text-queens-ink">
-            Scala punti podio (1° / 2° / 3° posto) *
+            {tr(
+              'Scala punti podio (1° / 2° / 3° posto) *',
+              'Podium point scale (1st / 2nd / 3rd place) *'
+            )}
           </span>
           <div className="grid grid-cols-3 gap-2">
             {(['1', '2', 'custom'] as const).map((opt) => (
@@ -192,7 +213,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
                   ? '3 / 2 / 1 pt'
                   : opt === '2'
                   ? '6 / 4 / 2 pt'
-                  : 'Personalizzato'}
+                  : tr('Personalizzato', 'Custom')}
               </button>
             ))}
           </div>
@@ -204,24 +225,27 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
               value={customWeight}
               onChange={(e) => setCustomWeight(e.target.value)}
               className="mt-2 w-full rounded-xl border border-queens-border bg-white px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep"
-              placeholder="Moltiplicatore intero (es. 3 → 9/6/3 pt)"
+              placeholder={tr(
+                'Moltiplicatore intero (es. 3 → 9/6/3 pt)',
+                'Integer multiplier (e.g. 3 → 9/6/3 pt)'
+              )}
             />
           )}
         </div>
 
         <div>
           <span className="mb-1.5 block text-xs font-semibold text-queens-ink">
-            Icona del gioco
+            {tr('Icona del gioco', 'Game icon')}
           </span>
           <div className="flex items-center gap-3">
             <img
               src={iconUrl}
-              alt="Anteprima icona"
+              alt={tr('Anteprima icona', 'Icon preview')}
               className="h-12 w-12 rounded-xl border border-queens-border bg-white object-cover"
             />
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-3 py-2 text-xs font-semibold text-queens-ink transition hover:border-queens-sky hover:bg-queens-skySoft">
               <Upload className="h-3.5 w-3.5" />
-              <span>Carica icona</span>
+              <span>{tr('Carica icona', 'Upload icon')}</span>
               <input
                 type="file"
                 accept="image/*"
@@ -234,7 +258,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
 
         <div>
           <span className="mb-1.5 block text-xs font-semibold text-queens-ink">
-            Colore pastello (Palette Queens)
+            {tr('Colore pastello (Palette Queens)', 'Pastel color (Queens Palette)')}
           </span>
           <div className="flex flex-wrap gap-2">
             {QUEENS_PALETTE.map((c) => (
@@ -251,7 +275,7 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
                 style={{ backgroundColor: c.hex }}
               >
                 {accentColor === c.hex && (
-                  <Check className="h-4 w-4 text-queens-ink" />
+                  <Check className="h-4 w-4 text-slate-900" />
                 )}
               </button>
             ))}
@@ -264,14 +288,16 @@ export const AddGameModal: React.FC<AddGameModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
           >
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           <button
             type="submit"
             disabled={loading}
             className="rounded-xl bg-queens-sageDeep px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
           >
-            {loading ? 'Creazione...' : 'Salva gioco'}
+            {loading
+              ? tr('Creazione...', 'Creating...')
+              : tr('Salva gioco', 'Save game')}
           </button>
         </div>
       </form>
@@ -293,6 +319,7 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
   onClose,
   onCreateUser,
 }) => {
+  const { tr } = usePreferences();
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [username, setUsername] = useState('');
@@ -310,7 +337,7 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
       password,
     });
     if (!check.valid) {
-      setError(check.error ?? 'Dati non validi.');
+      setError(check.error ?? tr('Dati non validi.', 'Invalid data.'));
       return;
     }
 
@@ -328,7 +355,11 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
       setPassword('');
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore creazione utente.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Errore creazione utente.', 'Error creating user.')
+      );
     } finally {
       setLoading(false);
     }
@@ -338,8 +369,11 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Aggiungi Nuovo Utente"
-      subtitle="Crea manualmente un account giocatore con le stesse regole di validazione."
+      title={tr('Aggiungi Nuovo Utente', 'Add New User')}
+      subtitle={tr(
+        'Crea manualmente un account giocatore con le stesse regole di validazione.',
+        'Manually create a player account with the same validation rules.'
+      )}
     >
       <form onSubmit={handleSubmit} className="space-y-3.5">
         {error && (
@@ -352,28 +386,28 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="mb-1 block text-xs font-semibold text-queens-ink">
-              Nome *
+              {tr('Nome *', 'First name *')}
             </label>
             <input
               type="text"
               required
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
-              placeholder="Es. Giulia"
-              className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm outline-none focus:border-queens-skyDeep focus:bg-white"
+              placeholder={tr('Es. Giulia', 'e.g. Giulia')}
+              className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white"
             />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-queens-ink">
-              Cognome *
+              {tr('Cognome *', 'Last name *')}
             </label>
             <input
               type="text"
               required
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
-              placeholder="Es. Bianchi"
-              className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm outline-none focus:border-queens-skyDeep focus:bg-white"
+              placeholder={tr('Es. Bianchi', 'e.g. Bianchi')}
+              className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white"
             />
           </div>
         </div>
@@ -387,11 +421,14 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
             required
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="Es. giulia_b98"
-            className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm outline-none focus:border-queens-skyDeep focus:bg-white"
+            placeholder={tr('Es. giulia_b98', 'e.g. giulia_b98')}
+            className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white"
           />
           <p className="mt-1 text-[11px] text-queens-muted">
-            Inizia con una lettera, almeno 3 lettere, nessuno spazio.
+            {tr(
+              'Inizia con una lettera, almeno 3 lettere, nessuno spazio.',
+              'Starts with a letter, at least 3 letters, no spaces.'
+            )}
           </p>
         </div>
 
@@ -404,8 +441,8 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Almeno 6 caratteri"
-            className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm outline-none focus:border-queens-skyDeep focus:bg-white"
+            placeholder={tr('Almeno 6 caratteri', 'At least 6 characters')}
+            className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white"
           />
         </div>
 
@@ -415,14 +452,16 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
           >
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           <button
             type="submit"
             disabled={loading}
             className="rounded-xl bg-queens-lavenderDeep px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
           >
-            {loading ? 'Creazione...' : 'Crea utente'}
+            {loading
+              ? tr('Creazione...', 'Creating...')
+              : tr('Crea utente', 'Create user')}
           </button>
         </div>
       </form>
@@ -450,6 +489,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
   onSearchUsers,
   onCreateGroup,
 }) => {
+  const { tr } = usePreferences();
   const [groupName, setGroupName] = useState('');
   const [usernameInput, setUsernameInput] = useState('');
   const [suggestions, setSuggestions] = useState<User[]>([]);
@@ -494,17 +534,29 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     try {
       const found = await onLookupUsername(clean);
       if (!found) {
-        setError(`Nessun utente trovato con username "${clean}".`);
+        setError(
+          tr(
+            `Nessun utente trovato con username "${clean}".`,
+            `No user found with username "${clean}".`
+          )
+        );
         return;
       }
       if (found.id === currentUser.id) {
-        setError('Sei già incluso automaticamente nel gruppo.');
+        setError(
+          tr(
+            'Sei già incluso automaticamente nel gruppo.',
+            'You are already automatically included in the group.'
+          )
+        );
         return;
       }
       addUserChip(found);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Errore nella verifica username.'
+        err instanceof Error
+          ? err.message
+          : tr('Errore nella verifica username.', 'Error checking username.')
       );
     }
   };
@@ -517,7 +569,9 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     e.preventDefault();
     setError(null);
     if (!groupName.trim()) {
-      setError('Inserisci un nome per il gruppo.');
+      setError(
+        tr('Inserisci un nome per il gruppo.', 'Please enter a group name.')
+      );
       return;
     }
 
@@ -533,7 +587,11 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
       setSuggestions([]);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore creazione gruppo.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Errore creazione gruppo.', 'Error creating group.')
+      );
     } finally {
       setLoading(false);
     }
@@ -543,8 +601,11 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Crea Nuovo Gruppo"
-      subtitle="Gli utenti selezionati non vengono aggiunti direttamente: riceveranno l'invito nella propria casella della posta."
+      title={tr('Crea Nuovo Gruppo', 'Create New Group')}
+      subtitle={tr(
+        "Gli utenti selezionati non vengono aggiunti direttamente: riceveranno l'invito nella propria casella della posta.",
+        'Selected users are not added directly: they will receive an invitation in their inbox.'
+      )}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -559,7 +620,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             htmlFor="group-name-input"
             className="mb-1 block text-xs font-semibold text-queens-ink"
           >
-            Nome del gruppo *
+            {tr('Nome del gruppo *', 'Group name *')}
           </label>
           <input
             id="group-name-input"
@@ -568,7 +629,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             maxLength={60}
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
-            placeholder="Es. Colleghi Milano, Amici Queens..."
+            placeholder={tr(
+              'Es. Colleghi Milano, Amici Queens...',
+              'e.g. Office Crew, Queens Friends...'
+            )}
             className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40"
           />
         </div>
@@ -578,7 +642,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             htmlFor="group-member-search"
             className="mb-1 block text-xs font-semibold text-queens-ink"
           >
-            Invita amici tramite username (opzionale: puoi invitarli anche dopo)
+            {tr(
+              'Invita amici tramite username (opzionale: puoi invitarli anche dopo)',
+              'Invite friends by username (optional: you can also invite later)'
+            )}
           </label>
           <div className="flex gap-2">
             <div className="relative flex-1">
@@ -594,7 +661,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                     void handleAddByExactUsername();
                   }
                 }}
-                placeholder="Digita lo username di un amico..."
+                placeholder={tr(
+                  'Digita lo username di un amico...',
+                  "Type a friend's username..."
+                )}
                 className="w-full rounded-xl border border-queens-border bg-queens-canvas/60 pl-9 pr-3 py-2 text-sm text-queens-ink outline-none focus:border-queens-skyDeep focus:bg-white"
               />
             </div>
@@ -604,7 +674,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               className="inline-flex items-center gap-1 rounded-xl border border-queens-sky bg-queens-skySoft px-3 py-2 text-xs font-bold text-queens-skyDeep hover:bg-queens-sky/45"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Invita</span>
+              <span>{tr('Invita', 'Invite')}</span>
             </button>
           </div>
 
@@ -629,7 +699,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
           <div className="mt-3 flex flex-wrap gap-1.5">
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
               <Crown className="h-3 w-3" />
-              {getDisplayName(currentUser)} (Admin gruppo)
+              {getDisplayName(currentUser)} ({tr('Admin gruppo', 'Group admin')})
             </span>
             {selectedUsers.map((u) => (
               <span
@@ -638,13 +708,16 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
               >
                 <Mail className="h-3 w-3" />
                 <span>
-                  Invito: {getDisplayName(u)} (@{u.username})
+                  {tr('Invito', 'Invite')}: {getDisplayName(u)} (@{u.username})
                 </span>
                 <button
                   type="button"
                   onClick={() => removeChip(u.id)}
                   className="rounded-full p-0.5 hover:bg-white/70"
-                  aria-label={`Rimuovi invito per ${u.username}`}
+                  aria-label={tr(
+                    `Rimuovi invito per ${u.username}`,
+                    `Remove invite for ${u.username}`
+                  )}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -659,7 +732,7 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
           >
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           <button
             type="submit"
@@ -667,10 +740,10 @@ export const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
             className="rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-50"
           >
             {loading
-              ? 'Creazione...'
+              ? tr('Creazione...', 'Creating...')
               : selectedUsers.length > 0
-              ? 'Crea gruppo e invia inviti'
-              : 'Crea gruppo'}
+              ? tr('Crea gruppo e invia inviti', 'Create group & send invites')
+              : tr('Crea gruppo', 'Create group')}
           </button>
         </div>
       </form>
@@ -710,6 +783,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
   onCancelInvitation,
   onRemoveMember,
 }) => {
+  const { tr } = usePreferences();
   const [groupNameInput, setGroupNameInput] = useState('');
   const [usernameInput, setUsernameInput] = useState('');
   const [suggestions, setSuggestions] = useState<User[]>([]);
@@ -732,7 +806,12 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     e.preventDefault();
     const clean = groupNameInput.trim();
     if (!clean) {
-      setError('Inserisci un nome valido per il gruppo.');
+      setError(
+        tr(
+          'Inserisci un nome valido per il gruppo.',
+          'Please enter a valid group name.'
+        )
+      );
       return;
     }
     if (clean === group.name) return;
@@ -744,7 +823,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
       setError(
         err instanceof Error
           ? err.message
-          : 'Impossibile rinominare il gruppo.'
+          : tr('Impossibile rinominare il gruppo.', 'Unable to rename group.')
       );
     } finally {
       setBusyId(null);
@@ -760,7 +839,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
       setError(
         err instanceof Error
           ? err.message
-          : 'Impossibile nominare amministratore.'
+          : tr('Impossibile nominare amministratore.', 'Unable to promote admin.')
       );
     } finally {
       setBusyId(null);
@@ -794,16 +873,29 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     try {
       const found = await onLookupUsername(clean);
       if (!found) {
-        setError(`Nessun utente trovato con username "${clean}".`);
+        setError(
+          tr(
+            `Nessun utente trovato con username "${clean}".`,
+            `No user found with username "${clean}".`
+          )
+        );
         return;
       }
       if (group.memberIds.includes(found.id)) {
-        setError(`${getDisplayName(found)} fa già parte di questo gruppo.`);
+        setError(
+          tr(
+            `${getDisplayName(found)} fa già parte di questo gruppo.`,
+            `${getDisplayName(found)} is already a member of this group.`
+          )
+        );
         return;
       }
       if (pendingUserIds.has(found.id)) {
         setError(
-          `${getDisplayName(found)} ha già un invito in attesa per questo gruppo.`
+          tr(
+            `${getDisplayName(found)} ha già un invito in attesa per questo gruppo.`,
+            `${getDisplayName(found)} already has a pending invite for this group.`
+          )
         );
         return;
       }
@@ -812,7 +904,9 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
       setSuggestions([]);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Impossibile inviare l'invito."
+        err instanceof Error
+          ? err.message
+          : tr("Impossibile inviare l'invito.", 'Unable to send invite.')
       );
     } finally {
       setBusyId(null);
@@ -826,7 +920,9 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
       await onCancelInvitation(group.id, invitationId);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Impossibile annullare l'invito."
+        err instanceof Error
+          ? err.message
+          : tr("Impossibile annullare l'invito.", 'Unable to cancel invite.')
       );
     } finally {
       setBusyId(null);
@@ -842,7 +938,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
       setError(
         err instanceof Error
           ? err.message
-          : 'Impossibile rimuovere il partecipante.'
+          : tr('Impossibile rimuovere il partecipante.', 'Unable to remove member.')
       );
     } finally {
       setBusyId(null);
@@ -853,11 +949,21 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     <Modal
       open={open}
       onClose={onClose}
-      title={isGroupAdmin ? `Gestisci · ${group.name}` : `Partecipanti · ${group.name}`}
+      title={
+        isGroupAdmin
+          ? `${tr('Gestisci', 'Manage')} · ${group.name}`
+          : `${tr('Partecipanti', 'Members')} · ${group.name}`
+      }
       subtitle={
         isGroupAdmin
-          ? 'Rinomina il gruppo, invia inviti, nomina altri amministratori o rimuovi partecipanti.'
-          : 'Elenco dei giocatori iscritti a questo gruppo.'
+          ? tr(
+              'Rinomina il gruppo, invia inviti, nomina altri amministratori o rimuovi partecipanti.',
+              'Rename the group, send invites, promote co-admins, or remove members.'
+            )
+          : tr(
+              'Elenco dei giocatori iscritti a questo gruppo.',
+              'List of players in this group.'
+            )
       }
       maxWidthClass="max-w-lg"
     >
@@ -879,7 +985,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
               htmlFor="manage-group-rename"
               className="mb-1.5 block text-xs font-bold text-queens-ink"
             >
-              Nome del gruppo
+              {tr('Nome del gruppo', 'Group name')}
             </label>
             <div className="flex gap-2">
               <input
@@ -888,7 +994,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                 maxLength={60}
                 value={groupNameInput}
                 onChange={(e) => setGroupNameInput(e.target.value)}
-                placeholder="Nuovo nome del gruppo..."
+                placeholder={tr('Nuovo nome del gruppo...', 'New group name...')}
                 className="flex-1 rounded-xl border border-queens-border bg-white px-3 py-2 text-xs font-semibold text-queens-ink outline-none focus:border-queens-skyDeep"
               />
               <button
@@ -901,7 +1007,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                 className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3.5 py-2 text-xs font-bold text-queens-sageDeep transition hover:bg-queens-sage/50 disabled:opacity-45"
               >
                 <Pencil className="h-3.5 w-3.5" />
-                <span>Rinomina</span>
+                <span>{tr('Rinomina', 'Rename')}</span>
               </button>
             </div>
           </form>
@@ -914,7 +1020,10 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
               htmlFor="manage-group-add-user"
               className="mb-1.5 block text-xs font-bold text-queens-ink"
             >
-              Invia richiesta di invito tramite username
+              {tr(
+                'Invia richiesta di invito tramite username',
+                'Send invitation request by username'
+              )}
             </label>
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -930,7 +1039,10 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                       void handleSendInvite(usernameInput);
                     }
                   }}
-                  placeholder="Cerca o digita username..."
+                  placeholder={tr(
+                    'Cerca o digita username...',
+                    'Search or type username...'
+                  )}
                   className="w-full rounded-xl border border-queens-border bg-white pl-9 pr-3 py-2 text-xs text-queens-ink outline-none focus:border-queens-skyDeep"
                 />
               </div>
@@ -941,7 +1053,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                 className="inline-flex items-center gap-1.5 rounded-xl bg-queens-skyDeep px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>Invia invito</span>
+                <span>{tr('Invia invito', 'Send invite')}</span>
               </button>
             </div>
 
@@ -958,7 +1070,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                       {getDisplayName(u)}
                     </span>
                     <span className="text-queens-skyDeep font-semibold">
-                      Invia invito (@{u.username})
+                      {tr('Invia invito', 'Send invite')} (@{u.username})
                     </span>
                   </button>
                 ))}
@@ -967,11 +1079,14 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
           </div>
         )}
 
-        {/* Inviti pendenti inviati (visibili all'Admin del gruppo) */}
+        {/* Inviti pendenti inviati */}
         {isGroupAdmin && pendingInvitations.length > 0 && (
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-wider text-queens-muted">
-              Inviti in attesa di risposta ({pendingInvitations.length})
+              {tr(
+                `Inviti in attesa di risposta (${pendingInvitations.length})`,
+                `Pending invitations (${pendingInvitations.length})`
+              )}
             </p>
             <div className="max-h-36 space-y-1.5 overflow-y-auto ls-scroll pr-1">
               {pendingInvitations.map((inv) => (
@@ -997,7 +1112,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                     className="inline-flex items-center gap-1 rounded-lg border border-queens-border bg-white px-2 py-1 text-[11px] font-semibold text-queens-muted hover:border-queens-coral/50 hover:text-queens-coralDeep disabled:opacity-50"
                   >
                     <X className="h-3 w-3" />
-                    <span>Annulla</span>
+                    <span>{tr('Annulla', 'Cancel')}</span>
                   </button>
                 </div>
               ))}
@@ -1008,7 +1123,10 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
         {/* Elenco membri effettivi */}
         <div>
           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-queens-muted">
-            Membri attuali ({group.members.length})
+            {tr(
+              `Membri attuali (${group.members.length})`,
+              `Current members (${group.members.length})`
+            )}
           </p>
           <div className="max-h-60 space-y-2 overflow-y-auto ls-scroll pr-1">
             {group.members.map((member) => {
@@ -1027,13 +1145,13 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                       </span>
                       {isMe && (
                         <span className="rounded-full bg-queens-skySoft px-2 py-0.5 text-[10px] font-bold text-queens-skyDeep">
-                          Tu
+                          {tr('Tu', 'You')}
                         </span>
                       )}
                       {memberIsAdmin && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                           <Crown className="h-2.5 w-2.5" />
-                          Admin gruppo
+                          {tr('Admin gruppo', 'Group admin')}
                         </span>
                       )}
                     </div>
@@ -1048,10 +1166,13 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                           disabled={busyId === `promote-${member.id}`}
                           onClick={() => void handlePromote(member.id)}
                           className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
-                          title={`Nomina ${getDisplayName(member)} amministratore del gruppo`}
+                          title={tr(
+                            `Nomina ${getDisplayName(member)} amministratore del gruppo`,
+                            `Promote ${getDisplayName(member)} to group admin`
+                          )}
                         >
                           <Crown className="h-3 w-3" />
-                          <span>Nomina Admin</span>
+                          <span>{tr('Nomina Admin', 'Make Admin')}</span>
                         </button>
                       )}
                       {!memberIsFounder && (
@@ -1060,10 +1181,13 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                           disabled={busyId === member.id}
                           onClick={() => void handleRemove(member.id)}
                           className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/40 bg-queens-coralSoft px-2.5 py-1 text-xs font-semibold text-queens-coralDeep transition hover:bg-queens-coral/25 disabled:opacity-50"
-                          title={`Rimuovi ${getDisplayName(member)} dal gruppo`}
+                          title={tr(
+                            `Rimuovi ${getDisplayName(member)} dal gruppo`,
+                            `Remove ${getDisplayName(member)} from group`
+                          )}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          <span>Rimuovi</span>
+                          <span>{tr('Rimuovi', 'Remove')}</span>
                         </button>
                       )}
                     </div>
@@ -1080,7 +1204,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
             onClick={onClose}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-ink hover:bg-queens-canvas"
           >
-            Chiudi
+            {tr('Chiudi', 'Close')}
           </button>
         </div>
       </div>
@@ -1101,9 +1225,9 @@ interface InvitationsInboxModalProps {
   ) => Promise<void>;
 }
 
-function formatInviteDate(iso: string): string {
+function formatInviteDate(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat('it-IT', {
+    return new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -1120,8 +1244,10 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
   invitations,
   onRespondInvitation,
 }) => {
+  const { lang, tr } = usePreferences();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const locale = lang === 'en' ? 'en-US' : 'it-IT';
 
   const handleAction = async (
     invitationId: string,
@@ -1135,7 +1261,10 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
       setError(
         err instanceof Error
           ? err.message
-          : "Impossibile elaborare la risposta all'invito."
+          : tr(
+              "Impossibile elaborare la risposta all'invito.",
+              'Unable to process invitation response.'
+            )
       );
     } finally {
       setBusyId(null);
@@ -1146,8 +1275,11 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Casella Inviti ai Gruppi"
-      subtitle="Accetta o rifiuta le richieste di partecipazione ai gruppi che hai ricevuto."
+      title={tr('Casella Inviti ai Gruppi', 'Group Invitations Inbox')}
+      subtitle={tr(
+        'Accetta o rifiuta le richieste di partecipazione ai gruppi che hai ricevuto.',
+        'Accept or decline the group invitations you have received.'
+      )}
       maxWidthClass="max-w-lg"
     >
       <div className="space-y-4">
@@ -1164,11 +1296,13 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
               <Inbox className="h-5 w-5" />
             </div>
             <p className="text-sm font-bold text-queens-ink">
-              Nessun invito pendente
+              {tr('Nessun invito pendente', 'No pending invitations')}
             </p>
             <p className="mt-1 text-xs text-queens-muted max-w-xs">
-              Quando un amico ti inviterà nel suo gruppo, troverai qui la richiesta
-              pronta da accettare o rifiutare.
+              {tr(
+                'Quando un amico ti inviterà nel suo gruppo, troverai qui la richiesta pronta da accettare o rifiutare.',
+                'When a friend invites you to their group, it will show up here ready to accept or decline.'
+              )}
             </p>
           </div>
         ) : (
@@ -1183,14 +1317,14 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
                     {inv.groupName}
                   </p>
                   <p className="mt-0.5 text-xs text-queens-muted">
-                    Invitato da{' '}
+                    {tr('Invitato da', 'Invited by')}{' '}
                     <strong className="text-queens-ink">
                       {inv.invitedByFullName}
                     </strong>{' '}
                     (@{inv.invitedByUsername})
                   </p>
                   <p className="mt-0.5 text-[11px] text-queens-muted">
-                    {formatInviteDate(inv.createdAt)}
+                    {formatInviteDate(inv.createdAt, locale)}
                   </p>
                 </div>
 
@@ -1202,7 +1336,7 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl bg-queens-sageDeep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>Accetta</span>
+                    <span>{tr('Accetta', 'Accept')}</span>
                   </button>
                   <button
                     type="button"
@@ -1211,7 +1345,7 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/50 bg-white px-3 py-1.5 text-xs font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
-                    <span>Rifiuta</span>
+                    <span>{tr('Rifiuta', 'Decline')}</span>
                   </button>
                 </div>
               </div>
@@ -1225,7 +1359,7 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-ink hover:bg-queens-canvas"
           >
-            Chiudi
+            {tr('Chiudi', 'Close')}
           </button>
         </div>
       </div>

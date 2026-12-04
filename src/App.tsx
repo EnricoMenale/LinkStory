@@ -29,6 +29,7 @@ import {
   ManageGroupMembersModal,
 } from './components/AdminModals';
 import { isGroupAdminUser } from './lib/constants';
+import { PreferencesProvider, usePreferences } from './lib/preferences';
 import {
   computeLeaderboard,
   formatGamePointsScale,
@@ -54,7 +55,9 @@ const ACTIVE_GROUP_KEY = 'linkstory_active_group_id';
 
 type MobileTab = 'leaderboard' | 'games' | 'groups';
 
-export function App() {
+function AppInner() {
+  const { lang, tr } = usePreferences();
+  const locale = lang === 'en' ? 'en-US' : 'it-IT';
   const repo = useMemo(() => getRepository(), []);
 
   const [token, setToken] = useState<string | null>(() =>
@@ -71,10 +74,8 @@ export function App() {
   );
   const [snapshot, setSnapshot] = useState<GroupSnapshot | null>(null);
 
-  // Navigazione centrale: 'overall' oppure game.id
   const [activeView, setActiveView] = useState<'overall' | string>('overall');
   const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
-  // Traccia i giochi già noti nella sessione per NON riattivare mai i toggle disattivati dall'utente durante il polling!
   const knownGameIdsRef = useRef<Set<string> | null>(null);
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('leaderboard');
@@ -99,7 +100,6 @@ export function App() {
     }, 3400);
   }, []);
 
-  // Tick leggero ogni 10 secondi per scadenza automatica permessi temporanei punteggi
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
@@ -107,7 +107,6 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Caricamento sessione persistente all'avvio
   useEffect(() => {
     if (!token) {
       setBootstrapping(false);
@@ -138,7 +137,6 @@ export function App() {
     };
   }, [repo, token]);
 
-  // Carica giochi, gruppi e inviti pendenti dell'utente autenticato
   const refreshCoreData = useCallback(async () => {
     if (!token || !currentUser) return;
     try {
@@ -151,10 +149,6 @@ export function App() {
       setGames(loadedGames);
       setMyInvitations(loadedInvitations);
 
-      // FIX BUG TOGGLE PARZIALI:
-      // Inizializza "Seleziona tutto" SOLO al primo caricamento dei giochi.
-      // Nei refresh/polling successivi aggiunge unicamente eventuali giochi appena creati dall'Admin,
-      // preservando sempre le scelte dell'utente (anche se disattiva 2, 3 o tutti i giochi).
       if (knownGameIdsRef.current === null) {
         knownGameIdsRef.current = new Set(loadedGames.map((g) => g.id));
         setSelectedGameIds(loadedGames.map((g) => g.id));
@@ -171,7 +165,6 @@ export function App() {
           setSelectedGameIds((prev) => [...prev, ...brandNewIds]);
         }
 
-        // Pulisce solo eventuali ID di giochi non più esistenti
         const loadedSet = new Set(loadedGames.map((g) => g.id));
         setSelectedGameIds((prev) => {
           const filtered = prev.filter((id) => loadedSet.has(id));
@@ -219,7 +212,6 @@ export function App() {
     void refreshSnapshot();
   }, [refreshSnapshot]);
 
-  // Sottoscrizione Realtime / live sync
   useEffect(() => {
     if (!token || !currentUser) return;
     return repo.subscribeToUpdates(activeGroupId, () => {
@@ -245,7 +237,12 @@ export function App() {
     setSelectedGameIds([]);
     setToken(session.token);
     setCurrentUser(session.user);
-    showToast(`Benvenuto in LinkStory, ${session.user.firstName}!`);
+    showToast(
+      tr(
+        `Benvenuto in LinkStory, ${session.user.firstName}!`,
+        `Welcome to LinkStory, ${session.user.firstName}!`
+      )
+    );
   };
 
   const handleLogout = async () => {
@@ -284,14 +281,22 @@ export function App() {
     setSelectedGameIds((prev) =>
       prev.includes(created.id) ? prev : [...prev, created.id]
     );
-    showToast(`Gioco "${created.name}" (+${created.pointsPerWin} pt) aggiunto!`);
+    showToast(
+      tr(
+        `Gioco "${created.name}" (${formatGamePointsScale(created.pointsPerWin)}) aggiunto!`,
+        `Game "${created.name}" (${formatGamePointsScale(created.pointsPerWin)}) added!`
+      )
+    );
   };
 
   const handleAdminCreateUser = async (input: RegisterInput) => {
     if (!token) return;
     const created = await repo.adminCreateUser(token, input);
     showToast(
-      `Utente "${created.firstName} ${created.lastName}" (@${created.username}) creato!`
+      tr(
+        `Utente "${created.firstName} ${created.lastName}" (@${created.username}) creato!`,
+        `User "${created.firstName} ${created.lastName}" (@${created.username}) created!`
+      )
     );
   };
 
@@ -322,7 +327,9 @@ export function App() {
       placements
     );
     await refreshSnapshot();
-    showToast('Classifica di giornata registrata!');
+    showToast(
+      tr('Classifica di giornata registrata!', 'Daily standings recorded!')
+    );
   };
 
   const handleManualScore = async (targetUserId: string, points: number) => {
@@ -344,8 +351,14 @@ export function App() {
     handleSelectGroup(created.id);
     showToast(
       memberUsernames.length > 0
-        ? `Gruppo "${created.name}" creato e inviti inviati!`
-        : `Gruppo "${created.name}" creato!`
+        ? tr(
+            `Gruppo "${created.name}" creato e inviti inviati!`,
+            `Group "${created.name}" created and invites sent!`
+          )
+        : tr(
+            `Gruppo "${created.name}" creato!`,
+            `Group "${created.name}" created!`
+          )
     );
   };
 
@@ -356,7 +369,12 @@ export function App() {
     if (!token) return;
     await repo.inviteGroupMembers(token, groupId, usernames);
     await refreshSnapshot();
-    showToast('Invito inviato nella casella posta del giocatore!');
+    showToast(
+      tr(
+        'Invito inviato nella casella posta del giocatore!',
+        "Invitation sent to the player's inbox!"
+      )
+    );
   };
 
   const handleRenameGroup = async (groupId: string, newName: string) => {
@@ -364,7 +382,12 @@ export function App() {
     await repo.renameGroup(token, groupId, newName);
     await refreshCoreData();
     await refreshSnapshot();
-    showToast(`Gruppo rinominato in "${newName}"!`);
+    showToast(
+      tr(
+        `Gruppo rinominato in "${newName}"!`,
+        `Group renamed to "${newName}"!`
+      )
+    );
   };
 
   const handlePromoteGroupAdmin = async (
@@ -375,7 +398,12 @@ export function App() {
     await repo.promoteGroupAdmin(token, groupId, targetUserId);
     await refreshCoreData();
     await refreshSnapshot();
-    showToast('Nuovo amministratore del gruppo nominato!');
+    showToast(
+      tr(
+        'Nuovo amministratore del gruppo nominato!',
+        'New group administrator appointed!'
+      )
+    );
   };
 
   const handleCancelGroupInvitation = async (
@@ -385,7 +413,7 @@ export function App() {
     if (!token) return;
     await repo.cancelGroupInvitation(token, groupId, invitationId);
     await refreshSnapshot();
-    showToast('Invito annullato.');
+    showToast(tr('Invito annullato.', 'Invitation cancelled.'));
   };
 
   const handleRespondGroupInvitation = async (
@@ -402,9 +430,14 @@ export function App() {
     if (decision === 'accept' && result.group) {
       handleSelectGroup(result.group.id);
       setInvitationsOpen(false);
-      showToast(`Sei entrato nel gruppo "${result.group.name}"!`);
+      showToast(
+        tr(
+          `Sei entrato nel gruppo "${result.group.name}"!`,
+          `You joined "${result.group.name}"!`
+        )
+      );
     } else {
-      showToast('Invito rifiutato.');
+      showToast(tr('Invito rifiutato.', 'Invitation declined.'));
     }
   };
 
@@ -416,14 +449,19 @@ export function App() {
     await repo.removeGroupMember(token, groupId, targetUserId);
     await refreshCoreData();
     await refreshSnapshot();
-    showToast('Partecipante rimosso dal gruppo.');
+    showToast(
+      tr(
+        'Partecipante rimosso dal gruppo.',
+        'Member removed from the group.'
+      )
+    );
   };
 
   const handleLeaveGroup = async (groupId: string) => {
     if (!token) return;
     await repo.leaveGroup(token, groupId);
     await refreshCoreData();
-    showToast('Hai abbandonato il gruppo.');
+    showToast(tr('Hai abbandonato il gruppo.', 'You left the group.'));
   };
 
   const handleSendChatMessage = async (message: string) => {
@@ -439,21 +477,26 @@ export function App() {
     if (!token || !activeGroupId) return;
     await repo.editChatMessage(token, activeGroupId, messageId, newMessage);
     await refreshSnapshot();
-    showToast('Messaggio modificato!');
+    showToast(tr('Messaggio modificato!', 'Message edited!'));
   };
 
   const handleDeleteChatMessage = async (messageId: string) => {
     if (!token || !activeGroupId) return;
     await repo.deleteChatMessage(token, activeGroupId, messageId);
     await refreshSnapshot();
-    showToast('Messaggio eliminato.');
+    showToast(tr('Messaggio eliminato.', 'Message deleted.'));
   };
 
   const handleRequestScorePermission = async () => {
     if (!token || !activeGroupId) return;
     await repo.requestScoreEditPermission(token, activeGroupId);
     await refreshSnapshot();
-    showToast("Richiesta inviata nella chat all'amministratore del gruppo!");
+    showToast(
+      tr(
+        "Richiesta inviata nella chat all'amministratore del gruppo!",
+        'Request sent in chat to the group admin!'
+      )
+    );
   };
 
   const handleRespondScoreRequest = async (
@@ -464,11 +507,18 @@ export function App() {
     await repo.respondScoreEditRequest(token, activeGroupId, messageId, decision);
     await refreshSnapshot();
     if (decision === 'approve') {
-      showToast('Permesso temporaneo (15 min) concesso!');
+      showToast(
+        tr(
+          'Permesso temporaneo (15 min) concesso!',
+          'Temporary permission (15 min) granted!'
+        )
+      );
     } else if (decision === 'reject') {
-      showToast('Richiesta rifiutata.');
+      showToast(tr('Richiesta rifiutata.', 'Request rejected.'));
     } else {
-      showToast('Permesso temporaneo revocato.');
+      showToast(
+        tr('Permesso temporaneo revocato.', 'Temporary permission revoked.')
+      );
     }
   };
 
@@ -582,18 +632,20 @@ export function App() {
     return (
       <div className="min-h-screen bg-queens-canvas flex items-center justify-center">
         <div className="rounded-2xl border border-queens-border bg-white px-6 py-4 text-sm font-semibold text-queens-muted shadow-card">
-          Caricamento LinkStory...
+          {tr('Caricamento LinkStory...', 'Loading LinkStory...')}
         </div>
       </div>
     );
   }
 
-  // Auth Gate privato: nessun dato visibile prima dell'autenticazione
   if (!currentUser || !token) {
     return <AuthGate onLogin={handleLogin} onRegister={handleRegister} />;
   }
 
   const isSystemAdmin = currentUser.role === 'admin';
+  const sectionLabel = activeGame
+    ? activeGame.name
+    : tr('Classifica Generale', 'Overall Leaderboard');
 
   return (
     <div className="min-h-screen bg-queens-canvas text-queens-ink flex flex-col">
@@ -608,7 +660,6 @@ export function App() {
         onLogout={() => void handleLogout()}
       />
 
-      {/* Vista dedicata Admin di Sistema (l'Admin NON vede alcun gruppo privato) */}
       {isSystemAdmin ? (
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 space-y-6">
           <div className="rounded-2xl border border-queens-border bg-white p-6 shadow-card">
@@ -619,14 +670,16 @@ export function App() {
                 </div>
                 <div>
                   <h2 className="text-lg font-extrabold text-queens-ink">
-                    Pannello Amministratore di Sistema
+                    {tr(
+                      'Pannello Amministratore di Sistema',
+                      'System Administrator Panel'
+                    )}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-queens-muted max-w-2xl">
-                    Per garantire la <strong>privacy totale</strong>, l&apos;account
-                    Admin non ha visibilità sui gruppi creati dagli utenti né sulle
-                    relative classifiche o chat. I punteggi di ciascun gruppo vengono
-                    gestiti direttamente dall&apos;<strong>Amministratore del gruppo</strong>{' '}
-                    (o dai membri da lui temporaneamente autorizzati in chat).
+                    {tr(
+                      "Per garantire la privacy totale, l'account Admin non ha visibilità sui gruppi creati dagli utenti né sulle relative classifiche o chat. I punteggi di ciascun gruppo vengono gestiti direttamente dall'Amministratore del gruppo (o dai membri da lui temporaneamente autorizzati in chat).",
+                      'To guarantee complete privacy, the system Admin account cannot see user groups, leaderboards, or chats. Group scores are managed directly by each Group Admin (or members temporarily authorized in chat).'
+                    )}
                   </p>
                 </div>
               </div>
@@ -638,7 +691,7 @@ export function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-queens-sageDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Aggiungi Gioco</span>
+                  <span>{tr('Aggiungi Gioco', 'Add Game')}</span>
                 </button>
                 <button
                   type="button"
@@ -646,14 +699,17 @@ export function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-queens-lavenderDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Aggiungi Utente</span>
+                  <span>{tr('Aggiungi Utente', 'Add User')}</span>
                 </button>
               </div>
             </div>
 
             <div className="mt-5">
               <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-queens-muted">
-                Giochi attivi nel sistema ({games.length})
+                {tr(
+                  `Giochi attivi nel sistema (${games.length})`,
+                  `Active games in the system (${games.length})`
+                )}
               </h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
                 {games.map((g) => (
@@ -671,7 +727,8 @@ export function App() {
                         {g.name}
                       </p>
                       <p className="text-xs text-queens-muted">
-                        Scala podio: {formatGamePointsScale(g.pointsPerWin)}
+                        {tr('Scala podio', 'Podium scale')}:{' '}
+                        {formatGamePointsScale(g.pointsPerWin)}
                       </p>
                     </div>
                   </div>
@@ -682,15 +739,17 @@ export function App() {
             <div className="mt-5 flex items-center gap-2 rounded-xl border border-queens-sky/50 bg-queens-skySoft/60 px-3.5 py-2.5 text-xs text-queens-skyDeep">
               <Lock className="h-4 w-4 shrink-0" />
               <span>
-                I gruppi degli utenti sono isolati e invisibili all&apos;Admin di
-                sistema.
+                {tr(
+                  "I gruppi degli utenti sono isolati e invisibili all'Admin di sistema.",
+                  'User groups are isolated and invisible to the system Admin.'
+                )}
               </span>
             </div>
           </div>
         </main>
       ) : (
         <>
-          {/* Barra tab mobile/tablet (nascosta su desktop lg+) */}
+          {/* Barra tab mobile/tablet */}
           <div className="lg:hidden sticky top-[64px] z-20 border-b border-queens-border bg-white/95 px-4 py-2 backdrop-blur-sm">
             <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-queens-canvas p-1 border border-queens-border">
               <button
@@ -703,7 +762,7 @@ export function App() {
                 }`}
               >
                 <Trophy className="h-3.5 w-3.5" />
-                <span>Classifica</span>
+                <span>{tr('Classifica', 'Leaderboard')}</span>
               </button>
               <button
                 type="button"
@@ -715,7 +774,7 @@ export function App() {
                 }`}
               >
                 <Gamepad2 className="h-3.5 w-3.5" />
-                <span>Giochi</span>
+                <span>{tr('Giochi', 'Games')}</span>
               </button>
               <button
                 type="button"
@@ -727,7 +786,7 @@ export function App() {
                 }`}
               >
                 <MessageSquareText className="h-3.5 w-3.5" />
-                <span>Gruppi & Chat</span>
+                <span>{tr('Gruppi & Chat', 'Groups & Chat')}</span>
               </button>
             </div>
           </div>
@@ -749,7 +808,7 @@ export function App() {
                 />
               </div>
 
-              {/* COLONNA CENTRALE: Podio, Toggle (solo Generale), Barre Proporzionali */}
+              {/* COLONNA CENTRALE */}
               <div
                 className={
                   mobileTab === 'leaderboard'
@@ -776,7 +835,7 @@ export function App() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="truncate text-lg sm:text-xl font-extrabold text-queens-ink">
-                            {activeGame ? activeGame.name : 'Classifica Generale'}
+                            {sectionLabel}
                           </h2>
                           {activeGame && (
                             <span
@@ -791,38 +850,68 @@ export function App() {
                         </div>
                         <p className="text-xs text-queens-muted">
                           {activeGame
-                            ? `1° posto: ${getPointsForPlace(
-                                1,
-                                activeGame.pointsPerWin
-                              )} pt · 2° posto: ${getPointsForPlace(
-                                2,
-                                activeGame.pointsPerWin
-                              )} pt · 3° posto: ${getPointsForPlace(
-                                3,
-                                activeGame.pointsPerWin
-                              )} pt · dal 4°: 0 pt`
-                            : 'Somma automatica dei punti ottenuti nei giochi selezionati.'}
+                            ? tr(
+                                `1° posto: ${getPointsForPlace(
+                                  1,
+                                  activeGame.pointsPerWin
+                                )} pt · 2° posto: ${getPointsForPlace(
+                                  2,
+                                  activeGame.pointsPerWin
+                                )} pt · 3° posto: ${getPointsForPlace(
+                                  3,
+                                  activeGame.pointsPerWin
+                                )} pt · dal 4°: 0 pt`,
+                                `1st place: ${getPointsForPlace(
+                                  1,
+                                  activeGame.pointsPerWin
+                                )} pt · 2nd place: ${getPointsForPlace(
+                                  2,
+                                  activeGame.pointsPerWin
+                                )} pt · 3rd place: ${getPointsForPlace(
+                                  3,
+                                  activeGame.pointsPerWin
+                                )} pt · 4th+: 0 pt`
+                              )
+                            : tr(
+                                'Somma automatica dei punti ottenuti nei giochi selezionati.',
+                                'Automatic sum of points earned across selected games.'
+                              )}
                         </p>
                       </div>
                     </div>
 
-                    {/* Indicatore permessi modifica punteggi nel singolo gioco */}
                     {activeGame && activeGroup && (
                       <div>
                         {isGroupAdmin ? (
                           <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
                             <Crown className="h-3.5 w-3.5" />
-                            <span>Admin gruppo: puoi aggiornare i punteggi</span>
+                            <span>
+                              {tr(
+                                'Admin gruppo: puoi aggiornare i punteggi',
+                                'Group admin: you can update scores'
+                              )}
+                            </span>
                           </span>
                         ) : myActiveScoreGrant ? (
                           <span className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3 py-1.5 text-xs font-bold text-queens-sageDeep">
                             <Clock className="h-3.5 w-3.5" />
                             <span>
-                              Permesso temporaneo attivo fino alle{' '}
-                              {new Intl.DateTimeFormat('it-IT', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              }).format(new Date(myActiveScoreGrant.expiresAt))}
+                              {tr(
+                                `Permesso temporaneo attivo fino alle ${new Intl.DateTimeFormat(
+                                  locale,
+                                  {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  }
+                                ).format(new Date(myActiveScoreGrant.expiresAt))}`,
+                                `Temporary permission active until ${new Intl.DateTimeFormat(
+                                  locale,
+                                  {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  }
+                                ).format(new Date(myActiveScoreGrant.expiresAt))}`
+                              )}
                             </span>
                           </span>
                         ) : (
@@ -835,8 +924,14 @@ export function App() {
                             <KeyRound className="h-3.5 w-3.5" />
                             <span>
                               {hasPendingScoreRequest
-                                ? 'Richiesta punteggi in attesa in chat'
-                                : 'Chiedi permesso punteggi in chat'}
+                                ? tr(
+                                    'Richiesta punteggi in attesa in chat',
+                                    'Score request pending in chat'
+                                  )
+                                : tr(
+                                    'Chiedi permesso punteggi in chat',
+                                    'Request score permission in chat'
+                                  )}
                             </span>
                           </button>
                         )}
@@ -844,20 +939,22 @@ export function App() {
                     )}
                   </div>
 
-                  {/* Empty state se non esiste nessun gruppo attivo */}
                   {!activeGroup ? (
                     <div className="rounded-2xl border border-dashed border-queens-sky bg-queens-skySoft/45 px-6 py-12 text-center">
                       <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white border border-queens-sky/60 text-queens-skyDeep shadow-sm">
                         <Users className="h-6 w-6" />
                       </div>
                       <h3 className="text-base font-bold text-queens-ink">
-                        Crea il tuo primo gruppo per iniziare!
+                        {tr(
+                          'Crea il tuo primo gruppo per iniziare!',
+                          'Create your first group to get started!'
+                        )}
                       </h3>
                       <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-queens-muted">
-                        Le classifiche, i podi e la chat sono privati e isolati per
-                        gruppo. Crea un gruppo ora: diventerai l&apos;amministratore
-                        del gruppo e potrai invitare o rimuovere amici in qualsiasi
-                        momento.
+                        {tr(
+                          "Le classifiche, i podi e la chat sono privati e isolati per gruppo. Crea un gruppo ora: diventerai l'amministratore del gruppo e potrai invitare o rimuovere amici in qualsiasi momento.",
+                          'Leaderboards, podiums, and chats are private and isolated per group. Create a group now to become Group Admin and invite your friends anytime.'
+                        )}
                       </p>
                       <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                         <button
@@ -866,7 +963,7 @@ export function App() {
                           className="inline-flex items-center gap-1.5 rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#234994]"
                         >
                           <Plus className="h-4 w-4" />
-                          <span>Aggiungi Gruppo</span>
+                          <span>{tr('Aggiungi Gruppo', 'Add Group')}</span>
                         </button>
                         {myInvitations.length > 0 && (
                           <button
@@ -876,7 +973,10 @@ export function App() {
                           >
                             <Mail className="h-4 w-4" />
                             <span>
-                              Apri inviti ricevuti ({myInvitations.length})
+                              {tr(
+                                `Apri inviti ricevuti (${myInvitations.length})`,
+                                `Open received invites (${myInvitations.length})`
+                              )}
                             </span>
                           </button>
                         )}
@@ -884,21 +984,16 @@ export function App() {
                     </div>
                   ) : (
                     <>
-                      {/* 0. Banner simpatico a scorrimento (effetto Pac-Man) sopra il podio */}
                       <LeaderCongratsBanner
                         rows={leaderboardRows}
-                        sectionLabel={
-                          activeGame ? activeGame.name : 'Classifica Generale'
-                        }
+                        sectionLabel={sectionLabel}
                       />
 
-                      {/* 1. Podio Top 3 */}
                       <Podium
                         rows={leaderboardRows}
                         accentColor={activeGame?.accentColor}
                       />
 
-                      {/* 2. Pannello Toggle Giochi (SOLO nella Classifica Generale) */}
                       {activeView === 'overall' && (
                         <GameToggleBar
                           games={games}
@@ -908,7 +1003,6 @@ export function App() {
                         />
                       )}
 
-                      {/* 3. Lista Utenti con Barre Proporzionali, Controlli Punteggi e Reazioni */}
                       <LeaderboardList
                         rows={leaderboardRows}
                         activeGame={activeGame}
@@ -1008,7 +1102,7 @@ export function App() {
         open={Boolean(interactionRow)}
         onClose={() => setInteractionTargetUserId(null)}
         row={interactionRow}
-        sectionLabel={activeGame ? activeGame.name : 'Classifica Generale'}
+        sectionLabel={sectionLabel}
         currentUser={currentUser}
         reactions={(snapshot?.reactions ?? []).filter(
           (r) =>
@@ -1024,7 +1118,6 @@ export function App() {
         onAddComment={handleAddComment}
       />
 
-      {/* Toast discreto */}
       {toast && (
         <div
           role="status"
@@ -1034,6 +1127,14 @@ export function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <PreferencesProvider>
+      <AppInner />
+    </PreferencesProvider>
   );
 }
 

@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { LinkStoryLogo } from './LinkStoryLogo';
 import { Modal } from './Modal';
+import { PreferenceToggles } from './PreferenceToggles';
+import { usePreferences } from '../lib/preferences';
 import {
   validatePassword,
   validateRegistrationInput,
@@ -25,6 +27,7 @@ interface AuthGateProps {
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
+  const { tr } = usePreferences();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -54,7 +57,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
         password,
       });
       if (!validation.valid) {
-        setError(validation.error ?? 'Controlla i dati inseriti.');
+        setError(
+          validation.error ??
+            tr('Controlla i dati inseriti.', 'Please check your input.')
+        );
         return;
       }
       setLoading(true);
@@ -67,21 +73,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
         });
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Errore durante la registrazione.'
+          err instanceof Error
+            ? err.message
+            : tr('Errore durante la registrazione.', 'Registration failed.')
         );
       } finally {
         setLoading(false);
       }
     } else {
       if (!username.trim() || !password) {
-        setError('Inserisci username e password.');
+        setError(
+          tr('Inserisci username e password.', 'Please enter username and password.')
+        );
         return;
       }
       setLoading(true);
       try {
         await onLogin({ username: username.trim(), password });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Credenziali non valide.');
+        setError(
+          err instanceof Error
+            ? err.message
+            : tr('Credenziali non valide.', 'Invalid credentials.')
+        );
       } finally {
         setLoading(false);
       }
@@ -90,17 +104,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
 
   return (
     <div className="min-h-screen bg-queens-canvas flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden">
+      {/* Barra superiore fissa in pagina Login: Toggle Tema (☀️/🌙) + Toggle Lingua (🇮🇹/🇺🇸) */}
+      <div className="fixed top-4 right-4 z-30 rounded-2xl border border-queens-border bg-white/95 p-1.5 shadow-card backdrop-blur-sm">
+        <PreferenceToggles />
+      </div>
+
       {/* Accent decorativi pastello (palette Queens) */}
       <div
-        className="pointer-events-none fixed -top-24 -left-24 h-72 w-72 rounded-full opacity-45 blur-3xl"
+        className="pointer-events-none fixed -top-24 -left-24 h-72 w-72 rounded-full opacity-35 blur-3xl"
         style={{ backgroundColor: '#9CBCF8' }}
       />
       <div
-        className="pointer-events-none fixed top-1/3 -right-24 h-72 w-72 rounded-full opacity-40 blur-3xl"
+        className="pointer-events-none fixed top-1/3 -right-24 h-72 w-72 rounded-full opacity-30 blur-3xl"
         style={{ backgroundColor: '#BCDCA4' }}
       />
       <div
-        className="pointer-events-none fixed -bottom-24 left-1/3 h-64 w-64 rounded-full opacity-45 blur-3xl"
+        className="pointer-events-none fixed -bottom-24 left-1/3 h-64 w-64 rounded-full opacity-30 blur-3xl"
         style={{ backgroundColor: '#E8F094' }}
       />
 
@@ -132,7 +151,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
               }`}
             >
               <LogIn className="h-4 w-4" />
-              Accedi
+              {tr('Accedi', 'Log in')}
             </button>
             <button
               type="button"
@@ -144,7 +163,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
               }`}
             >
               <UserPlus className="h-4 w-4" />
-              Registrati
+              {tr('Registrati', 'Sign up')}
             </button>
           </div>
 
@@ -166,7 +185,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                     htmlFor="auth-firstname"
                     className="mb-1 block text-xs font-semibold text-queens-ink"
                   >
-                    Nome *
+                    {tr('Nome *', 'First name *')}
                   </label>
                   <input
                     id="auth-firstname"
@@ -174,7 +193,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                     required
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="Es. Marco"
+                    placeholder={tr('Es. Marco', 'e.g. Marco')}
                     autoComplete="given-name"
                     className="w-full rounded-xl border border-queens-border bg-queens-canvas/50 px-3 py-2 text-sm text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40"
                   />
@@ -184,7 +203,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                     htmlFor="auth-lastname"
                     className="mb-1 block text-xs font-semibold text-queens-ink"
                   >
-                    Cognome *
+                    {tr('Cognome *', 'Last name *')}
                   </label>
                   <input
                     id="auth-lastname"
@@ -192,7 +211,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                     required
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
-                    placeholder="Es. Rossi"
+                    placeholder={tr('Es. Rossi', 'e.g. Rossi')}
                     autoComplete="family-name"
                     className="w-full rounded-xl border border-queens-border bg-queens-canvas/50 px-3 py-2 text-sm text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40"
                   />
@@ -213,7 +232,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={mode === 'register' ? 'Es. marco_99' : 'Il tuo username'}
+                placeholder={
+                  mode === 'register'
+                    ? tr('Es. marco_99', 'e.g. marco_99')
+                    : tr('Il tuo username', 'Your username')
+                }
                 autoComplete="username"
                 className="w-full rounded-xl border border-queens-border bg-queens-canvas/50 px-3 py-2 text-sm text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40"
               />
@@ -222,11 +245,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                   {usernameCheck?.valid ? (
                     <span className="inline-flex items-center gap-1 text-queens-sageDeep font-medium">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Username valido
+                      {tr('Username valido', 'Valid username')}
                     </span>
                   ) : (
                     <span className="text-queens-muted">
-                      Inizia con una lettera, almeno 3 lettere, nessuno spazio.
+                      {tr(
+                        'Inizia con una lettera, almeno 3 lettere, nessuno spazio.',
+                        'Starts with a letter, at least 3 letters, no spaces.'
+                      )}
                     </span>
                   )}
                 </div>
@@ -246,7 +272,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Almeno 6 caratteri"
+                placeholder={tr('Almeno 6 caratteri', 'At least 6 characters')}
                 autoComplete={
                   mode === 'register' ? 'new-password' : 'current-password'
                 }
@@ -257,11 +283,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
                   {passwordCheck?.valid ? (
                     <span className="inline-flex items-center gap-1 text-queens-sageDeep font-medium">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Password valida (min. 6 caratteri)
+                      {tr(
+                        'Password valida (min. 6 caratteri)',
+                        'Valid password (min. 6 characters)'
+                      )}
                     </span>
                   ) : (
                     <span className="text-queens-muted">
-                      Minimo 6 caratteri (lettere, numeri o simboli).
+                      {tr(
+                        'Minimo 6 caratteri (lettere, numeri o simboli).',
+                        'Minimum 6 characters (letters, numbers or symbols).'
+                      )}
                     </span>
                   )}
                 </div>
@@ -274,10 +306,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
               className="w-full rounded-xl bg-queens-skyDeep px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#234994] disabled:opacity-60"
             >
               {loading
-                ? 'Attendere...'
+                ? tr('Attendere...', 'Please wait...')
                 : mode === 'login'
-                ? 'Accedi a LinkStory'
-                : 'Crea account e accedi'}
+                ? tr('Accedi a LinkStory', 'Log in to LinkStory')
+                : tr('Crea account e accedi', 'Create account & log in')}
             </button>
           </form>
 
@@ -289,12 +321,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
               className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sky/70 bg-queens-skySoft px-3.5 py-2 text-xs font-bold text-queens-skyDeep transition hover:bg-queens-sky/45"
             >
               <HelpCircle className="h-4 w-4" />
-              <span>Come funziona LinkStory?</span>
+              <span>
+                {tr('Come funziona LinkStory?', 'How does LinkStory work?')}
+              </span>
             </button>
 
             <div className="flex items-center justify-center gap-1.5 text-[11px] text-queens-muted">
               <Lock className="h-3 w-3 text-queens-skyDeep" />
-              <span>Gruppi privati · Area riservata ai giocatori registrati</span>
+              <span>
+                {tr(
+                  'Gruppi privati · Area riservata ai giocatori registrati',
+                  'Private groups · Reserved for registered players'
+                )}
+              </span>
             </div>
           </div>
         </div>
@@ -304,21 +343,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
       <Modal
         open={howItWorksOpen}
         onClose={() => setHowItWorksOpen(false)}
-        title="Come funziona LinkStory in breve"
-        subtitle="La classifica condivisa per i Puzzle Games giornalieri di LinkedIn"
+        title={tr('Come funziona LinkStory in breve', 'How LinkStory works in brief')}
+        subtitle={tr(
+          'La classifica condivisa per i Puzzle Games giornalieri di LinkedIn',
+          'The shared leaderboard for daily LinkedIn Puzzle Games'
+        )}
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-3.5 text-xs leading-relaxed text-queens-ink">
           <div className="flex items-start gap-3 rounded-xl border border-queens-sky/50 bg-queens-skySoft/60 p-3">
             <Users className="mt-0.5 h-4 w-4 shrink-0 text-queens-skyDeep" />
             <div>
-              <p className="font-bold text-queens-ink">1. Gruppi privati su invito</p>
+              <p className="font-bold text-queens-ink">
+                {tr('1. Gruppi privati su invito', '1. Invite-only private groups')}
+              </p>
               <p className="mt-0.5 text-queens-muted">
-                Registrati e crea un gruppo invitando i tuoi amici tramite il loro{' '}
-                <strong>username</strong>: riceveranno l&apos;invito nella{' '}
-                <strong>casella della posta</strong> in alto accanto al nome e
-                entreranno nel gruppo accettandolo. Chi crea il gruppo può inviare
-                nuovi inviti o rimuovere partecipanti anche in seguito.
+                {tr(
+                  "Registrati e crea un gruppo invitando i tuoi amici tramite il loro username: riceveranno l'invito nella casella della posta in alto accanto al nome ed entreranno nel gruppo accettandolo.",
+                  'Sign up and create a group by inviting friends via their username: they will receive the invite in their inbox next to their name and join upon accepting.'
+                )}
               </p>
             </div>
           </div>
@@ -327,15 +370,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
             <Trophy className="mt-0.5 h-4 w-4 shrink-0 text-queens-lemonDeep" />
             <div>
               <p className="font-bold text-queens-ink">
-                2. Punteggi sul podio e filtri parziali
+                {tr(
+                  '2. Punteggi sul podio e filtri parziali',
+                  '2. Podium points & partial filters'
+                )}
               </p>
               <p className="mt-0.5 text-queens-muted">
-                Su <em>SumBreak</em> e <em>Wend</em> i primi tre prendono{' '}
-                <strong>3, 2 e 1 pt</strong>; su <em>Queens</em>, <em>Patches</em> e{' '}
-                <em>Zip</em> prendono <strong>6, 4 e 2 pt</strong> (0 pt dal 4° in giù,
-                con gestione automatica dei parimerito). Nella{' '}
-                <strong>Classifica Generale</strong> puoi filtrare i punteggi parziali
-                con i toggle.
+                {tr(
+                  'Su SumBreak e Wend i primi tre prendono 3, 2 e 1 pt; su Queens, Patches e Zip prendono 6, 4 e 2 pt (0 pt dal 4° in giù, con gestione automatica dei parimerito). Nella Classifica Generale puoi filtrare i giochi con i toggle.',
+                  'In SumBreak and Wend the top three earn 3, 2 and 1 pt; in Queens, Patches and Zip they earn 6, 4 and 2 pt (0 pt from 4th place down, with automatic tie handling). Filter any subset of games in the Overall Leaderboard.'
+                )}
               </p>
             </div>
           </div>
@@ -344,13 +388,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-queens-sageDeep" />
             <div>
               <p className="font-bold text-queens-ink">
-                3. Aggiornamento punteggi, reazioni e chat
+                {tr(
+                  '3. Aggiornamento punteggi, reazioni e chat',
+                  '3. Score updates, reactions & chat'
+                )}
               </p>
               <p className="mt-0.5 text-queens-muted">
-                L&apos;amministratore del gruppo aggiorna le vittorie giornaliere. Se non
-                sei amministratore del gruppo, puoi inviare con un clic una{' '}
-                <strong>richiesta nella chat</strong>: quando l&apos;amministratore
-                approva, puoi aggiornare temporaneamente i punteggi!
+                {tr(
+                  "L'amministratore del gruppo aggiorna i risultati giornalieri. Se non sei amministratore del gruppo, puoi inviare con un clic una richiesta nella chat per ottenere 15 minuti di permesso temporaneo!",
+                  'Group admins update daily results. Non-admin members can send a one-click request in chat to get a temporary 15-minute score editing permission!'
+                )}
               </p>
             </div>
           </div>
@@ -362,7 +409,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
             onClick={() => setHowItWorksOpen(false)}
             className="rounded-xl bg-queens-skyDeep px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#234994]"
           >
-            Tutto chiaro!
+            {tr('Tutto chiaro!', 'Got it!')}
           </button>
         </div>
       </Modal>

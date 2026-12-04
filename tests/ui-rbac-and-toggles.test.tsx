@@ -148,6 +148,8 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
 
   beforeEach(() => {
     window.localStorage.clear();
+    document.documentElement.classList.remove('dark');
+    document.documentElement.lang = 'it';
     triggerLiveSync = null;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'linkstory-ui-'));
     store = new LocalJsonStore(path.join(tmpDir, 'db.json'));
@@ -555,5 +557,117 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     expect(
       screen.queryByRole('button', { name: /Opzioni messaggio/i })
     ).not.toBeInTheDocument();
+  });
+
+  it('mantiene consistenti Tema (Light/Dark) e Lingua (IT/EN) tra Login e Home e raggruppa le serie di avvisi in chat con Nascondi/Mostra avvisi', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'Team Internazionale',
+      memberUsernames: ['elena_n'],
+    });
+    store.respondGroupInvitation(
+      elena.user,
+      store.listMyPendingInvitations(elena.user)[0].id,
+      'accept'
+    );
+
+    // Serie 1 di 3 aggiornamenti consecutivi:
+    store.awardPlacement(marco.user, group.id, 'game-sumbreak', marco.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-wend', marco.user.id, 2);
+    store.awardPlacement(marco.user, group.id, 'game-queens', elena.user.id, 1);
+    // Messaggio normale di un utente in mezzo:
+    store.sendChatMessage(elena.user, group.id, 'Grande sfida oggi!');
+    // Serie 2 di 2 aggiornamenti consecutivi dopo il messaggio normale:
+    store.awardPlacement(marco.user, group.id, 'game-patches', marco.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-zip', elena.user.id, 2);
+
+    render(<App />);
+
+    // 1. Nella pagina Login: attiva Dark Mode e lingua Inglese (US)
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /Tema:/i }));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Lingua:/i }));
+    expect(
+      screen.getByRole('button', { name: /Log in to LinkStory/i })
+    ).toBeInTheDocument();
+
+    // 2. Effettua il login come Elena (membro normale) -> Home resta in Dark Mode e in Inglese!
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'elena_n' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Log in to LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Overall Leaderboard').length).toBeGreaterThan(0);
+    });
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(screen.getByRole('button', { name: /Log out/i })).toBeInTheDocument();
+
+    // 3. Verifica che anche un utente normale veda le due tendine separate sopra le serie di avvisi (3 e 2):
+    const hideSeries1 = screen.getByRole('button', {
+      name: /Hide notices \(3\)/i,
+    });
+    const hideSeries2 = screen.getByRole('button', {
+      name: /Hide notices \(2\)/i,
+    });
+    expect(hideSeries1).toBeInTheDocument();
+    expect(hideSeries2).toBeInTheDocument();
+
+    // Nasconde solo la prima serie (3 avvisi): il messaggio normale e la seconda serie restano visibili!
+    fireEvent.click(hideSeries1);
+    expect(
+      screen.getByRole('button', { name: /Show notices \(3\)/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/updated Marco Rossi's score \(SumBreak\)/i)
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
+    expect(
+      screen.getByText(/updated Marco Rossi's score \(Patches\)/i)
+    ).toBeInTheDocument();
+
+    // Nasconde anche la seconda serie -> resta visibile solo il messaggio reale dell'utente!
+    fireEvent.click(hideSeries2);
+    expect(
+      screen.queryByText(/updated Marco Rossi's score \(Patches\)/i)
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
+
+    // Ri-espande la prima serie con "Show notices (3)"
+    fireEvent.click(screen.getByRole('button', { name: /Show notices \(3\)/i }));
+    expect(
+      screen.getByText(/updated Marco Rossi's score \(SumBreak\)/i)
+    ).toBeInTheDocument();
+
+    // 4. Torna a Light Mode e Italiano dalla Home -> facendo Log out, la pagina Login mantiene Light Mode e Italiano!
+    fireEvent.click(screen.getByRole('button', { name: /Theme:/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Language:/i }));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(screen.getByRole('button', { name: /Esci/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Accedi a LinkStory/i })
+      ).toBeInTheDocument();
+    });
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 });

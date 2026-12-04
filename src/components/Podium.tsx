@@ -1,5 +1,6 @@
 import React from 'react';
 import { Crown } from 'lucide-react';
+import { usePreferences } from '../lib/preferences';
 import { formatPointsLabel } from '../lib/scoring';
 import type { LeaderboardRow } from '../types/models';
 
@@ -21,14 +22,19 @@ interface PodiumSlot {
 }
 
 export const Podium: React.FC<PodiumProps> = ({ rows }) => {
+  const { tr } = usePreferences();
+
   if (rows.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-queens-border bg-queens-canvas/70 px-6 py-8 text-center">
         <p className="text-sm font-semibold text-queens-ink">
-          Nessun giocatore in classifica
+          {tr('Nessun giocatore in classifica', 'No players on the leaderboard')}
         </p>
         <p className="mt-1 text-xs text-queens-muted">
-          Aggiungi amici al gruppo per iniziare la sfida quotidiana.
+          {tr(
+            'Aggiungi amici al gruppo per iniziare la sfida quotidiana.',
+            'Invite friends to the group to start the daily challenge.'
+          )}
         </p>
       </div>
     );
@@ -47,13 +53,17 @@ export const Podium: React.FC<PodiumProps> = ({ rows }) => {
   const secondPlayers = getPlayersForStep(2);
   const thirdPlayers = getPlayersForStep(3);
 
+  const tiedSuffix = tr(' (parimerito)', ' (tied)');
+
   // Ordine visivo: 2° (sinistra), 1° (centro rialzato), 3° (destra)
   const slots: PodiumSlot[] = [
     {
       players: secondPlayers,
       place: 2,
       medal: '🥈',
-      label: `2° posto${secondPlayers.length > 1 && maxPoints > 0 ? ' (parimerito)' : ''}`,
+      label: `${tr('2° posto', '2nd place')}${
+        secondPlayers.length > 1 && maxPoints > 0 ? tiedSuffix : ''
+      }`,
       points: secondPlayers[0]?.points ?? 0,
       heightClass: 'min-h-[126px] sm:min-h-[138px]',
       bgClass: 'bg-gradient-to-b from-queens-skySoft to-white',
@@ -64,7 +74,9 @@ export const Podium: React.FC<PodiumProps> = ({ rows }) => {
       players: firstPlayers,
       place: 1,
       medal: '🥇',
-      label: `1° posto${firstPlayers.length > 1 && maxPoints > 0 ? ' (parimerito)' : ''}`,
+      label: `${tr('1° posto', '1st place')}${
+        firstPlayers.length > 1 && maxPoints > 0 ? tiedSuffix : ''
+      }`,
       points: firstPlayers[0]?.points ?? 0,
       heightClass: 'min-h-[154px] sm:min-h-[168px]',
       bgClass: 'bg-gradient-to-b from-queens-lemonSoft via-queens-peachSoft/50 to-white',
@@ -75,7 +87,9 @@ export const Podium: React.FC<PodiumProps> = ({ rows }) => {
       players: thirdPlayers,
       place: 3,
       medal: '🥉',
-      label: `3° posto${thirdPlayers.length > 1 && maxPoints > 0 ? ' (parimerito)' : ''}`,
+      label: `${tr('3° posto', '3rd place')}${
+        thirdPlayers.length > 1 && maxPoints > 0 ? tiedSuffix : ''
+      }`,
       points: thirdPlayers[0]?.points ?? 0,
       heightClass: 'min-h-[110px] sm:min-h-[122px]',
       bgClass: 'bg-gradient-to-b from-queens-sageSoft to-white',
@@ -85,7 +99,7 @@ export const Podium: React.FC<PodiumProps> = ({ rows }) => {
   ];
 
   return (
-    <section aria-label="Podio Top 3" className="pt-2">
+    <section aria-label={tr('Podio Top 3', 'Top 3 Podium')} className="pt-2">
       <div className="grid grid-cols-3 items-end gap-2.5 sm:gap-4">
         {slots.map((slot) => (
           <div

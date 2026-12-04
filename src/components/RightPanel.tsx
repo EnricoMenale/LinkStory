@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronUp,
   Clock,
   Crown,
+  Eye,
+  EyeOff,
   KeyRound,
   LogOut,
   MessageSquareText,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Modal } from './Modal';
 import { isGroupAdminUser } from '../lib/constants';
+import { localizeSystemChatMessage, usePreferences } from '../lib/preferences';
 import { getPlayableMembers } from '../lib/scoring';
 import { sanitizePlainText } from '../lib/validation';
 import type { ChatMessage, Group, ScoreEditGrant, User } from '../types/models';
@@ -47,9 +51,13 @@ interface RightPanelProps {
   ) => Promise<void>;
 }
 
-function formatTime(iso: string): string {
+type ChatRenderBlock =
+  | { type: 'single'; msg: ChatMessage }
+  | { type: 'notice_group'; groupKey: string; notices: ChatMessage[] };
+
+function formatTime(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat('it-IT', {
+    return new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: '2-digit',
       hour: '2-digit',
@@ -60,9 +68,9 @@ function formatTime(iso: string): string {
   }
 }
 
-function formatHourMinute(iso: string): string {
+function formatHourMinute(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat('it-IT', {
+    return new Intl.DateTimeFormat(locale, {
       hour: '2-digit',
       minute: '2-digit',
     }).format(new Date(iso));
@@ -88,6 +96,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRequestScorePermission,
   onRespondScoreRequest,
 }) => {
+  const { lang, tr } = usePreferences();
+  const locale = lang === 'en' ? 'en-US' : 'it-IT';
+
   const [chatText, setChatText] = useState('');
   const [chatWarning, setChatWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -105,7 +116,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [openMenuMsgId, setOpenMenuMsgId] = useState<string | null>(null);
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
+  // Tendine "Nascondi avvisi" / "Mostra avvisi" per blocchi contigui di aggiornamenti punteggio (visibili a tutti)
+  const [hiddenNoticeGroups, setHiddenNoticeGroups] = useState<
+    Record<string, boolean>
+  >({});
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setHiddenNoticeGroups({});
+  }, [activeGroup?.id]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, activeGroup?.id]);
 
   useEffect(() => {
     if (!openMenuMsgId) return;
@@ -121,11 +145,29 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     };
   }, [openMenuMsgId]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, activeGroup?.id]);
-
   const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
+
+  // Raggruppa sequenze contigue di 1 o più avvisi di aggiornamento punteggio (score_notice)
+  const chatBlocks: ChatRenderBlock[] = useMemo(() => {
+    const blocks: ChatRenderBlock[] = [];
+    for (const msg of messages) {
+      if (msg.kind === 'score_notice') {
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === 'notice_group') {
+          last.notices.push(msg);
+        } else {
+          blocks.push({
+            type: 'notice_group',
+            groupKey: msg.id,
+            notices: [msg],
+          });
+        }
+      } else {
+        blocks.push({ type: 'single', msg });
+      }
+    }
+    return blocks;
+  }, [messages]);
 
   const canLeaveActiveGroup =
     Boolean(activeGroup) &&
@@ -152,7 +194,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   const showMediaBlockedWarning = () => {
     setChatWarning(
-      'La chat accetta solo messaggi di testo: foto, video, audio e allegati non sono consentiti.'
+      tr(
+        'La chat accetta solo messaggi di testo: foto, video, audio e allegati non sono consentiti.',
+        'Chat accepts text messages only: photos, videos, audio, and attachments are not allowed.'
+      )
     );
   };
 
@@ -194,7 +239,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
     const check = sanitizePlainText(chatText, 1000);
     if (!check.valid || !check.text) {
-      setChatWarning(check.error ?? 'Inserisci un messaggio di testo valido.');
+      setChatWarning(
+        check.error ??
+          tr(
+            'Inserisci un messaggio di testo valido.',
+            'Please enter a valid text message.'
+          )
+      );
       return;
     }
 
@@ -204,7 +255,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       setChatText('');
     } catch (err) {
       setChatWarning(
-        err instanceof Error ? err.message : 'Impossibile inviare il messaggio.'
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile inviare il messaggio.', 'Unable to send message.')
       );
     } finally {
       setSending(false);
@@ -226,7 +279,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     setChatWarning(null);
     const check = sanitizePlainText(editingText, 1000);
     if (!check.valid || !check.text) {
-      setChatWarning(check.error ?? 'Inserisci un messaggio di testo valido.');
+      setChatWarning(
+        check.error ??
+          tr(
+            'Inserisci un messaggio di testo valido.',
+            'Please enter a valid text message.'
+          )
+      );
       return;
     }
     setSavingEdit(true);
@@ -236,7 +295,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       setEditingText('');
     } catch (err) {
       setChatWarning(
-        err instanceof Error ? err.message : 'Impossibile modificare il messaggio.'
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile modificare il messaggio.', 'Unable to edit message.')
       );
     } finally {
       setSavingEdit(false);
@@ -251,11 +312,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       await onDeleteMessage(messageId);
     } catch (err) {
       setChatWarning(
-        err instanceof Error ? err.message : 'Impossibile eliminare il messaggio.'
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile eliminare il messaggio.', 'Unable to delete message.')
       );
     } finally {
       setDeletingMsgId(null);
     }
+  };
+
+  const toggleNoticeGroup = (groupKey: string) => {
+    setHiddenNoticeGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
   };
 
   const renderAdminMessageMenu = (msgId: string) => {
@@ -272,8 +342,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             setOpenMenuMsgId((prev) => (prev === msgId ? null : msgId))
           }
           className="rounded p-0.5 text-queens-muted transition hover:bg-black/5 hover:text-queens-ink disabled:opacity-50"
-          title="Opzioni messaggio"
-          aria-label="Opzioni messaggio"
+          title={tr('Opzioni messaggio', 'Message options')}
+          aria-label={tr('Opzioni messaggio', 'Message options')}
           aria-expanded={isMenuOpen}
         >
           <ChevronDown className="h-3.5 w-3.5" />
@@ -292,7 +362,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft/80 disabled:opacity-50"
             >
               <Trash2 className="h-3 w-3 shrink-0" />
-              <span>Elimina</span>
+              <span>{tr('Elimina', 'Delete')}</span>
             </button>
           </div>
         )}
@@ -308,7 +378,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       await onRequestScorePermission();
     } catch (err) {
       setChatWarning(
-        err instanceof Error ? err.message : 'Impossibile inviare la richiesta.'
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile inviare la richiesta.', 'Unable to send request.')
       );
     } finally {
       setRequestBusy(false);
@@ -325,7 +397,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       await onRespondScoreRequest(messageId, decision);
     } catch (err) {
       setChatWarning(
-        err instanceof Error ? err.message : 'Operazione non riuscita.'
+        err instanceof Error
+          ? err.message
+          : tr('Operazione non riuscita.', 'Action failed.')
       );
     } finally {
       setRespondingId(null);
@@ -345,7 +419,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   return (
     <aside
-      aria-label="Gruppi e Chat di gruppo"
+      aria-label={tr('Gruppi e Chat di gruppo', 'Groups and Group Chat')}
       className="flex flex-col gap-4 lg:sticky lg:top-[76px] lg:max-h-[calc(100vh-96px)]"
     >
       {/* SEZIONE SUPERIORE: GRUPPI PERSONALI */}
@@ -354,7 +428,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           <div className="flex items-center gap-1.5">
             <Users className="h-4 w-4 text-queens-skyDeep" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-queens-ink">
-              I tuoi Gruppi
+              {tr('I tuoi Gruppi', 'Your Groups')}
             </h2>
           </div>
 
@@ -364,17 +438,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             className="inline-flex items-center gap-1 rounded-xl border border-queens-sky bg-queens-skySoft px-2.5 py-1 text-xs font-bold text-queens-skyDeep transition hover:bg-queens-sky/45"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Aggiungi Gruppo</span>
+            <span>{tr('Aggiungi Gruppo', 'Add Group')}</span>
           </button>
         </div>
 
         {groups.length === 0 ? (
           <div className="rounded-xl border border-dashed border-queens-border bg-queens-canvas/70 px-3 py-4 text-center">
             <p className="text-xs font-semibold text-queens-ink">
-              Non fai ancora parte di nessun gruppo
+              {tr(
+                'Non fai ancora parte di nessun gruppo',
+                'You are not in any group yet'
+              )}
             </p>
             <p className="mt-1 text-[11px] text-queens-muted">
-              Clicca su &ldquo;+ Aggiungi Gruppo&rdquo; e invita i tuoi amici (subito o in seguito).
+              {tr(
+                'Clicca su "+ Aggiungi Gruppo" e invita i tuoi amici (subito o in seguito).',
+                'Click "+ Add Group" and invite your friends (now or later).'
+              )}
             </p>
           </div>
         ) : (
@@ -400,18 +480,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       {amIGroupAdmin && (
                         <Crown
                           className="h-3 w-3 shrink-0 text-amber-600"
-                          aria-label="Sei amministratore del gruppo"
+                          aria-label={tr(
+                            'Sei amministratore del gruppo',
+                            'You are a group admin'
+                          )}
                         />
                       )}
                     </div>
                     <p className="text-[11px] text-queens-muted">
                       {playersCount}{' '}
-                      {playersCount === 1 ? 'partecipante' : 'partecipanti'}
+                      {playersCount === 1
+                        ? tr('partecipante', 'member')
+                        : tr('partecipanti', 'members')}
                     </p>
                   </div>
                   {isActive && (
                     <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-queens-skyDeep border border-queens-sky/60">
-                      Attivo
+                      {tr('Attivo', 'Active')}
                     </span>
                   )}
                 </button>
@@ -429,7 +514,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             >
               <UserPlus className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {isGroupAdmin ? 'Gestisci gruppo' : 'Partecipanti'}
+                {isGroupAdmin
+                  ? tr('Gestisci gruppo', 'Manage group')
+                  : tr('Partecipanti', 'Members')}
               </span>
             </button>
 
@@ -440,14 +527,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 className="flex items-center justify-center gap-1 rounded-xl border border-queens-coral/40 bg-queens-coralSoft/70 px-2.5 py-1.5 text-xs font-semibold text-queens-coralDeep transition hover:bg-queens-coralSoft"
               >
                 <LogOut className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Abbandona gruppo</span>
+                <span className="truncate">
+                  {tr('Abbandona gruppo', 'Leave group')}
+                </span>
               </button>
             )}
           </div>
         )}
       </section>
 
-      {/* SEZIONE INFERIORE: CHAT DI GRUPPO (@username + modifica entro 15 min) */}
+      {/* SEZIONE INFERIORE: CHAT DI GRUPPO */}
       <section
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
@@ -458,10 +547,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <MessageSquareText className="h-4 w-4 shrink-0 text-queens-sageDeep" />
             <div className="min-w-0">
               <h2 className="truncate text-xs font-bold uppercase tracking-wider text-queens-ink">
-                Chat del Gruppo
+                {tr('Chat del Gruppo', 'Group Chat')}
               </h2>
               <p className="truncate text-[11px] text-queens-muted">
-                {activeGroup ? activeGroup.name : 'Seleziona un gruppo'} · Solo testo
+                {activeGroup
+                  ? activeGroup.name
+                  : tr('Seleziona un gruppo', 'Select a group')}{' '}
+                · {tr('Solo testo', 'Text only')}
               </p>
             </div>
           </div>
@@ -473,13 +565,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <span className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2.5 py-1 text-[10px] font-bold text-queens-sageDeep">
                   <Clock className="h-3 w-3" />
                   <span>
-                    Punteggi attivi fino alle {formatHourMinute(myActiveGrant.expiresAt)}
+                    {tr(
+                      `Punteggi attivi fino alle ${formatHourMinute(
+                        myActiveGrant.expiresAt,
+                        locale
+                      )}`,
+                      `Score edit active until ${formatHourMinute(
+                        myActiveGrant.expiresAt,
+                        locale
+                      )}`
+                    )}
                   </span>
                 </span>
               ) : myPendingRequest ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900">
                   <Clock className="h-3 w-3" />
-                  <span>Richiesta in attesa</span>
+                  <span>{tr('Richiesta in attesa', 'Request pending')}</span>
                 </span>
               ) : (
                 <button
@@ -487,54 +588,106 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   disabled={requestBusy}
                   onClick={() => void handleRequestScoreEdit()}
                   className="inline-flex items-center gap-1 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-2.5 py-1 text-[11px] font-bold text-queens-lavenderDeep transition hover:bg-queens-lavender/40 disabled:opacity-50"
-                  title="Invia nella chat una richiesta all'amministratore del gruppo per poter aggiornare temporaneamente i punteggi"
+                  title={tr(
+                    "Invia nella chat una richiesta all'amministratore del gruppo per poter aggiornare temporaneamente i punteggi",
+                    'Send a request in chat to the group admin for temporary score-editing permission'
+                  )}
                 >
                   <KeyRound className="h-3 w-3" />
-                  <span>Richiedi modifica punteggi</span>
+                  <span>
+                    {tr('Richiedi modifica punteggi', 'Request score edit')}
+                  </span>
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Lista messaggi */}
+        {/* Lista messaggi e blocchi di avvisi comprimibili */}
         <div className="flex-1 space-y-2 overflow-y-auto ls-scroll pr-1">
           {!activeGroup ? (
             <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
-              Crea o seleziona un gruppo per visualizzare e scrivere nella chat.
+              {tr(
+                'Crea o seleziona un gruppo per visualizzare e scrivere nella chat.',
+                'Create or select a group to view and write in the chat.'
+              )}
             </div>
-          ) : messages.length === 0 ? (
+          ) : chatBlocks.length === 0 ? (
             <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
-              Nessun messaggio ancora in {activeGroup.name}. Rompi il ghiaccio!
+              {tr(
+                `Nessun messaggio ancora in ${activeGroup.name}. Rompi il ghiaccio!`,
+                `No messages yet in ${activeGroup.name}. Break the ice!`
+              )}
             </div>
           ) : (
-            messages.map((msg) => {
-              const isMine = msg.userId === currentUser.id;
-              const authorHandle = `@${msg.username || 'utente'}`;
+            chatBlocks.map((block) => {
+              if (block.type === 'notice_group') {
+                const isHidden = Boolean(hiddenNoticeGroups[block.groupKey]);
+                const count = block.notices.length;
 
-              if (msg.kind === 'score_notice') {
                 return (
-                  <div
-                    key={msg.id}
-                    className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-1.5 min-w-0">
-                        <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        <p className="font-semibold leading-snug break-words">
-                          {msg.message}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <span className="text-[10px] text-amber-800/75">
-                          {formatTime(msg.createdAt)}
-                        </span>
-                        {renderAdminMessageMenu(msg.id)}
-                      </div>
+                  <div key={`notice-group-${block.groupKey}`} className="space-y-1.5">
+                    {/* Tendina visibile a TUTTI all'inizio della serie di aggiornamenti punteggio */}
+                    <div className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleNoticeGroup(block.groupKey)}
+                        aria-expanded={!isHidden}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1 text-[11px] font-bold text-amber-900 shadow-sm transition hover:bg-amber-100"
+                      >
+                        {isHidden ? (
+                          <>
+                            <Eye className="h-3 w-3 shrink-0" />
+                            <span>
+                              {tr('Mostra avvisi', 'Show notices')} ({count})
+                            </span>
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3 w-3 shrink-0" />
+                            <span>
+                              {tr('Nascondi avvisi', 'Hide notices')} ({count})
+                            </span>
+                            <ChevronUp className="h-3 w-3 shrink-0" />
+                          </>
+                        )}
+                      </button>
                     </div>
+
+                    {!isHidden &&
+                      block.notices.map((notice) => (
+                        <div
+                          key={notice.id}
+                          className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-1.5 min-w-0">
+                              <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                              <p className="font-semibold leading-snug break-words">
+                                {localizeSystemChatMessage(
+                                  notice.message,
+                                  notice.kind,
+                                  lang
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <span className="text-[10px] text-amber-800/75">
+                                {formatTime(notice.createdAt, locale)}
+                              </span>
+                              {renderAdminMessageMenu(notice.id)}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                   </div>
                 );
               }
+
+              const msg = block.msg;
+              const isMine = msg.userId === currentUser.id;
+              const authorHandle = `@${msg.username || 'utente'}`;
 
               if (msg.kind === 'score_request') {
                 const isStillActive =
@@ -557,18 +710,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         <span>{authorHandle}</span>
                       </span>
                       <div className="flex items-center gap-1 text-queens-muted">
-                        <span>{formatTime(msg.createdAt)}</span>
+                        <span>{formatTime(msg.createdAt, locale)}</span>
                         {renderAdminMessageMenu(msg.id)}
                       </div>
                     </div>
 
-                    <p className="mt-1 text-queens-ink font-medium">{msg.message}</p>
+                    <p className="mt-1 text-queens-ink font-medium">
+                      {localizeSystemChatMessage(msg.message, msg.kind, lang)}
+                    </p>
 
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                       {msg.requestStatus === 'pending' && (
                         <>
                           <span className="text-[11px] font-semibold text-amber-800">
-                            ⏳ In attesa di approvazione
+                            {tr(
+                              '⏳ In attesa di approvazione',
+                              '⏳ Waiting for approval'
+                            )}
                           </span>
                           {isGroupAdmin && (
                             <div className="flex items-center gap-1.5">
@@ -579,7 +737,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg bg-queens-sageDeep px-2.5 py-1 text-[11px] font-bold text-white transition hover:opacity-90 disabled:opacity-50"
                               >
                                 <Check className="h-3 w-3" />
-                                <span>Approva (15 min)</span>
+                                <span>
+                                  {tr('Approva (15 min)', 'Approve (15 min)')}
+                                </span>
                               </button>
                               <button
                                 type="button"
@@ -588,7 +748,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 className="inline-flex items-center gap-1 rounded-lg border border-queens-coral/50 bg-white px-2.5 py-1 text-[11px] font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft disabled:opacity-50"
                               >
                                 <X className="h-3 w-3" />
-                                <span>Rifiuta</span>
+                                <span>{tr('Rifiuta', 'Reject')}</span>
                               </button>
                             </div>
                           )}
@@ -600,10 +760,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           {isStillActive ? (
                             <>
                               <span className="text-[11px] font-bold text-queens-sageDeep">
-                                ✅ Approvata · valida fino alle{' '}
-                                {msg.approvedUntil
-                                  ? formatHourMinute(msg.approvedUntil)
-                                  : ''}
+                                {tr(
+                                  `✅ Approvata · valida fino alle ${
+                                    msg.approvedUntil
+                                      ? formatHourMinute(msg.approvedUntil, locale)
+                                      : ''
+                                  }`,
+                                  `✅ Approved · valid until ${
+                                    msg.approvedUntil
+                                      ? formatHourMinute(msg.approvedUntil, locale)
+                                      : ''
+                                  }`
+                                )}
                               </span>
                               {isGroupAdmin && (
                                 <button
@@ -613,13 +781,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                   className="inline-flex items-center gap-1 rounded-lg border border-queens-coral/50 bg-white px-2 py-0.5 text-[10px] font-bold text-queens-coralDeep hover:bg-queens-coralSoft disabled:opacity-50"
                                 >
                                   <ShieldOff className="h-3 w-3" />
-                                  <span>Revoca</span>
+                                  <span>{tr('Revoca', 'Revoke')}</span>
                                 </button>
                               )}
                             </>
                           ) : (
                             <span className="text-[11px] font-medium text-queens-muted">
-                              ⌛ Permesso temporaneo scaduto
+                              {tr(
+                                '⌛ Permesso temporaneo scaduto',
+                                '⌛ Temporary permission expired'
+                              )}
                             </span>
                           )}
                         </>
@@ -627,13 +798,19 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
                       {msg.requestStatus === 'rejected' && (
                         <span className="text-[11px] font-semibold text-queens-coralDeep">
-                          ✕ Richiesta rifiutata dall&apos;amministratore
+                          {tr(
+                            "✕ Richiesta rifiutata dall'amministratore",
+                            '✕ Request rejected by group admin'
+                          )}
                         </span>
                       )}
 
                       {msg.requestStatus === 'revoked' && (
                         <span className="text-[11px] font-medium text-queens-muted">
-                          ⊘ Permesso revocato dall&apos;amministratore
+                          {tr(
+                            "⊘ Permesso revocato dall'amministratore",
+                            '⊘ Permission revoked by group admin'
+                          )}
                         </span>
                       )}
                     </div>
@@ -664,16 +841,21 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       </span>
                       <div className="flex items-center gap-1 text-queens-muted">
                         <span>
-                          {formatTime(msg.createdAt)}
-                          {msg.editedAt ? ' · (modificato)' : ''}
+                          {formatTime(msg.createdAt, locale)}
+                          {msg.editedAt
+                            ? tr(' · (modificato)', ' · (edited)')
+                            : ''}
                         </span>
                         {canStillEdit && !isEditingThis && (
                           <button
                             type="button"
                             onClick={() => startEditingMessage(msg)}
                             className="rounded p-0.5 text-queens-muted hover:bg-white/80 hover:text-queens-skyDeep"
-                            title="Modifica messaggio (disponibile entro 15 min dall'invio)"
-                            aria-label="Modifica messaggio"
+                            title={tr(
+                              "Modifica messaggio (disponibile entro 15 min dall'invio)",
+                              'Edit message (available within 15 min of sending)'
+                            )}
+                            aria-label={tr('Modifica messaggio', 'Edit message')}
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -698,7 +880,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             }
                           }}
                           maxLength={1000}
-                          aria-label="Testo messaggio modificato"
+                          aria-label={tr(
+                            'Testo messaggio modificato',
+                            'Edited message text'
+                          )}
                           className="w-full min-w-[160px] rounded-lg border border-queens-sky bg-white px-2 py-1 text-xs text-queens-ink outline-none"
                         />
                         <button
@@ -706,8 +891,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           disabled={savingEdit || !editingText.trim()}
                           onClick={() => void submitEditMessage(msg.id)}
                           className="rounded-lg bg-queens-sageDeep p-1 text-white hover:opacity-90 disabled:opacity-50"
-                          title="Salva modifica"
-                          aria-label="Salva modifica"
+                          title={tr('Salva modifica', 'Save edit')}
+                          aria-label={tr('Salva modifica', 'Save edit')}
                         >
                           <Check className="h-3.5 w-3.5" />
                         </button>
@@ -715,8 +900,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           type="button"
                           onClick={cancelEditingMessage}
                           className="rounded-lg bg-slate-200 p-1 text-slate-700 hover:bg-slate-300"
-                          title="Annulla modifica"
-                          aria-label="Annulla modifica"
+                          title={tr('Annulla modifica', 'Cancel edit')}
+                          aria-label={tr('Annulla modifica', 'Cancel edit')}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -762,17 +947,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             maxLength={1000}
             placeholder={
               activeGroup
-                ? 'Scrivi un messaggio (solo testo)...'
-                : 'Seleziona un gruppo...'
+                ? tr(
+                    'Scrivi un messaggio (solo testo)...',
+                    'Write a message (text only)...'
+                  )
+                : tr('Seleziona un gruppo...', 'Select a group...')
             }
-            aria-label="Messaggio chat di gruppo"
+            aria-label={tr('Messaggio chat di gruppo', 'Group chat message')}
             className="flex-1 rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-xs text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40 disabled:opacity-50"
           />
           <button
             type="submit"
             disabled={!activeGroup || sending || !chatText.trim()}
             className="inline-flex items-center justify-center rounded-xl bg-queens-skyDeep px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-45"
-            aria-label="Invia messaggio"
+            aria-label={tr('Invia messaggio', 'Send message')}
           >
             <Send className="h-3.5 w-3.5" />
           </button>
@@ -783,21 +971,32 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       <Modal
         open={confirmLeaveOpen}
         onClose={() => setConfirmLeaveOpen(false)}
-        title="Abbandona gruppo"
-        subtitle={activeGroup ? `Gruppo: ${activeGroup.name}` : undefined}
+        title={tr('Abbandona gruppo', 'Leave group')}
+        subtitle={
+          activeGroup
+            ? `${tr('Gruppo', 'Group')}: ${activeGroup.name}`
+            : undefined
+        }
       >
         <p className="text-sm text-queens-ink">
-          Sei sicuro di voler abbandonare il gruppo{' '}
-          <strong>{activeGroup?.name}</strong>? Non vedrai più la sua classifica
-          né la chat finché non verrai aggiunto nuovamente.
+          {tr(
+            'Sei sicuro di voler abbandonare il gruppo ',
+            'Are you sure you want to leave the group '
+          )}
+          <strong>{activeGroup?.name}</strong>?{' '}
+          {tr(
+            'Non vedrai più la sua classifica né la chat finché non verrai invitato nuovamente.',
+            'You will no longer see its leaderboard or chat unless you are invited again.'
+          )}
           {isGroupAdmin &&
             activeGroup &&
             (activeGroup.adminIds?.length ?? 1) <= 1 &&
             activeGroup.memberIds.length > 1 && (
               <span className="mt-2 block text-xs text-queens-muted">
-                Nota: poiché sei l&apos;unico amministratore rimasto nel gruppo, il
-                ruolo di Amministratore del gruppo passerà automaticamente al
-                partecipante più anziano rimasto.
+                {tr(
+                  "Nota: poiché sei l'unico amministratore rimasto nel gruppo, il ruolo di Amministratore del gruppo passerà automaticamente al partecipante più anziano rimasto.",
+                  'Note: since you are the only admin left in this group, the Group Admin role will automatically transfer to the longest-standing remaining member.'
+                )}
               </span>
             )}
         </p>
@@ -807,7 +1006,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             onClick={() => setConfirmLeaveOpen(false)}
             className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
           >
-            Annulla
+            {tr('Annulla', 'Cancel')}
           </button>
           <button
             type="button"
@@ -815,7 +1014,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             onClick={handleConfirmLeave}
             className="rounded-xl bg-queens-coralDeep px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
           >
-            {leaving ? 'Uscita...' : 'Conferma e abbandona'}
+            {leaving
+              ? tr('Uscita...', 'Leaving...')
+              : tr('Conferma e abbandona', 'Confirm & leave')}
           </button>
         </div>
       </Modal>
