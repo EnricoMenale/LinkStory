@@ -104,8 +104,9 @@ html.dark .to-white {
 html.dark .bg-amber-50,
 html.dark .bg-amber-50\/75,
 html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/90,
 html.dark .bg-amber-50\/95 {
-  background-color: rgba(120, 83, 22, 0.28) !important;
+  background-color: rgba(120, 83, 22, 0.35) !important;
 }
 html.dark .via-amber-50\/95 {
   --tw-gradient-via: rgba(92, 64, 18, 0.45) !important;

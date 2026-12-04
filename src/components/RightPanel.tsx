@@ -633,7 +633,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         type="button"
                         onClick={() => toggleNoticeGroup(block.groupKey)}
                         aria-expanded={!isHidden}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1 text-[11px] font-bold text-amber-900 shadow-sm transition hover:bg-amber-100"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/90 px-3 py-1 text-[11px] font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 dark:border-amber-500/50 dark:bg-amber-950/90 dark:text-amber-100 dark:hover:bg-amber-900/90"
                       >
                         {isHidden ? (
                           <>

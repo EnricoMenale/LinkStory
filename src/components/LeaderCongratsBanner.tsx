@@ -133,11 +133,11 @@ export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
         'Banner congratulazioni primo classificato',
         'First place congratulations banner'
       )}
-      className="ls-pacman-banner relative flex items-center overflow-hidden rounded-2xl border border-amber-300/80 bg-gradient-to-r from-queens-lemonSoft/85 via-amber-50/95 to-queens-peachSoft/80 py-2.5 shadow-sm"
+      className="ls-pacman-banner relative flex items-center overflow-hidden rounded-2xl border border-amber-300/80 bg-gradient-to-r from-queens-lemonSoft/85 via-amber-50/95 to-queens-peachSoft/80 py-2.5 shadow-sm dark:border-amber-500/45 dark:from-amber-950/90 dark:via-slate-900 dark:to-amber-950/90"
     >
       <div
         aria-hidden="true"
-        className="z-10 ml-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-300/80 bg-white/90 text-amber-600 shadow-sm"
+        className="z-10 ml-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-300/80 bg-white/90 text-amber-600 shadow-sm dark:border-amber-500/45 dark:bg-slate-800 dark:text-amber-300"
       >
         <Sparkles className="h-3.5 w-3.5" />
       </div>
@@ -145,7 +145,7 @@ export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
       <div className="relative flex-1 overflow-hidden">
         <div
           onAnimationIteration={handleAnimationIteration}
-          className="ls-pacman-track text-sm sm:text-[15px] font-semibold tracking-tight text-amber-950"
+          className="ls-pacman-track text-sm sm:text-[15px] font-semibold tracking-tight text-amber-950 dark:text-amber-100"
         >
           {currentPhrase}
         </div>
