@@ -403,6 +403,22 @@ export class LocalApiRepository implements LinkStoryRepository {
     return res.message;
   }
 
+  async deleteChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string
+  ): Promise<void> {
+    await apiRequest(
+      `/api/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(
+        messageId
+      )}`,
+      {
+        method: 'DELETE',
+        token,
+      }
+    );
+  }
+
   subscribeToUpdates(groupId: string | null, onChange: () => void): () => void {
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {

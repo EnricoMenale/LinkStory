@@ -141,6 +141,26 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
     expect(() =>
       store.editChatMessage(alice, group.id, notices[0].id, 'Manomissione')
     ).toThrow(/non è modificabile/i);
+
+    // Un membro non-admin (Bob) NON può eliminare né messaggi né avvisi
+    const bobTextMsg = store.sendChatMessage(bob, group.id, 'Ciao da Bob');
+    expect(() =>
+      store.deleteChatMessage(bob, group.id, bobTextMsg.id)
+    ).toThrow(/amministratore del gruppo/i);
+    expect(() =>
+      store.deleteChatMessage(bob, group.id, notices[0].id)
+    ).toThrow(/amministratore del gruppo/i);
+
+    // L'amministratrice del gruppo (Alice) può eliminare definitivamente sia un singolo messaggio sia un singolo avviso
+    store.deleteChatMessage(alice, group.id, bobTextMsg.id);
+    store.deleteChatMessage(alice, group.id, notices[0].id);
+
+    // Nessun membro (né Alice né Bob né Carla) vede più i messaggi/avvisi eliminati
+    for (const member of [alice, bob, carla]) {
+      const memberSnap = store.getGroupSnapshot(member, group.id);
+      expect(memberSnap.messages.some((m) => m.id === bobTextMsg.id)).toBe(false);
+      expect(memberSnap.messages.some((m) => m.id === notices[0].id)).toBe(false);
+    }
   });
 
   it('mostra username in chat e permette la modifica del messaggio solo entro 15 minuti dall invio', () => {

@@ -22,7 +22,7 @@ Web App leggera, responsive e accessibile tramite link da qualsiasi dispositivo 
   * Bottoni rapidi **`Primo posto`**, **`Secondo posto`**, **`Terzo posto`** e pannello **`Assegna con parimerito`** con regola del parimerito denso (tutti quelli a parimerito valgono una posizione: possono esserci più primi, più secondi e più terzi nello stesso giorno).
   * **Banner di congratulazioni a scorrimento (effetto Pac-Man)** sopra il podio con frasi simpatiche dinamiche rivolte al leader della classifica.
   * Somma automatica nella **Classifica Generale** con filtri toggle persistenti durante la sessione e pulsante **`Seleziona tutto`**.
-* **Chat di Gruppo Solo Testo & Avvisi Automatici:** visualizza **`@username`** dei mittenti, mostra avvisi automatici **`@username ha modificato il punteggio di ... da x a y`** ad ogni modifica punteggi e consente la modifica dei propri messaggi **entro 15 minuti dall'invio**.
+* **Chat di Gruppo Solo Testo & Avvisi Automatici:** visualizza **`@username`** dei mittenti, mostra avvisi automatici **`@username ha modificato il punteggio di ... da x a y`** ad ogni modifica punteggi, consente la modifica dei propri messaggi **entro 15 minuti dall'invio** e permette agli amministratori del gruppo di eliminare definitivamente singoli messaggi o avvisi tramite una piccola tendina (**`Elimina`**).
 
 ---
 

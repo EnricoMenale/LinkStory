@@ -332,6 +332,18 @@ export class SupabaseRepository implements LinkStoryRepository {
     });
   }
 
+  async deleteChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string
+  ): Promise<void> {
+    await this.rpc('ls_delete_chat_message', {
+      p_token: token,
+      p_group_id: groupId,
+      p_message_id: messageId,
+    });
+  }
+
   subscribeToUpdates(groupId: string | null, onChange: () => void): () => void {
     const channelName = `linkstory-live-${groupId ?? 'global'}`;
     const channel = this.client

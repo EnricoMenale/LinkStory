@@ -415,6 +415,19 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
+  app.delete(
+    '/api/groups/:groupId/messages/:messageId',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      store.deleteChatMessage(
+        actor,
+        String(req.params.groupId),
+        String(req.params.messageId)
+      );
+      res.json({ ok: true });
+    })
+  );
+
   // ==================== ERROR HANDLER ====================
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AppError) {

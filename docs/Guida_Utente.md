@@ -108,4 +108,5 @@ Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente
   * Nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo; ogni messaggio mostra **`@username`** del mittente.
   * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**.
   * Puoi **modificare un tuo messaggio entro 15 minuti dall'invio** cliccando l'icona della matita sul messaggio.
+  * I responsabili del gruppo vedono su ogni singolo messaggio o avviso una piccola tendina con **`Elimina`**, che rimuove definitivamente il messaggio per tutti i partecipanti.
   * La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).

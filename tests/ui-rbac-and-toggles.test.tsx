@@ -128,6 +128,12 @@ function createInProcessRepo(
         messageId,
         newMessage
       ),
+    deleteChatMessage: async (token, groupId, messageId) =>
+      store.deleteChatMessage(
+        store.authenticateToken(token),
+        groupId,
+        messageId
+      ),
     subscribeToUpdates: (_groupId, onChange) => {
       onSubscribe?.(onChange);
       return () => {};
@@ -351,6 +357,22 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(screen.getByText('Ciao team aggiornato!')).toBeInTheDocument();
       expect(screen.getByText(/\(modificato\)/i)).toBeInTheDocument();
     });
+
+    // 6. Marco (Admin del gruppo) vede la piccola tendina su avvisi e messaggi e può eliminarli singolarmente
+    const firstMenuTriggers = screen.getAllByRole('button', {
+      name: /Opzioni messaggio/i,
+    });
+    expect(firstMenuTriggers.length).toBeGreaterThanOrEqual(5);
+    // Elimina il primo avviso punteggio
+    fireEvent.click(firstMenuTriggers[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Elimina/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText(
+          '@marco_r ha modificato il punteggio di Marco Rossi (SumBreak) da 0 a 3'
+        )
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('mostra i pulsanti Aggiungi Gioco e Aggiungi Utente solo all Admin di sistema e nasconde i gruppi degli utenti', async () => {
@@ -510,7 +532,8 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.queryByRole('button', { name: /Chiedi permesso punteggi in chat/i })
     ).not.toBeInTheDocument();
 
-    // 3. Logout e login come Luca (membro NON admin): Luca VEDE il pulsante di richiesta!
+    // 3. Logout e login come Luca (membro NON admin): Luca VEDE il pulsante di richiesta e NON vede la tendina per eliminare i messaggi!
+    store.sendChatMessage(elena.user, store.listGroups(elena.user)[0].id, 'Messaggio visibile a Luca');
     fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
     const lucaUsernameInput = await screen.findByLabelText(/Username/i);
     fireEvent.change(lucaUsernameInput, {
@@ -525,6 +548,12 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(
         screen.getByRole('button', { name: /Richiedi modifica punteggi/i })
       ).toBeInTheDocument();
+      expect(
+        screen.getByText('Messaggio visibile a Luca')
+      ).toBeInTheDocument();
     });
+    expect(
+      screen.queryByRole('button', { name: /Opzioni messaggio/i })
+    ).not.toBeInTheDocument();
   });
 });

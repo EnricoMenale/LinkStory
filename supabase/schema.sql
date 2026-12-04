@@ -2012,6 +2012,33 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.ls_delete_chat_message(
+  p_token TEXT,
+  p_group_id UUID,
+  p_message_id UUID
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+BEGIN
+  IF NOT public._ls_is_group_admin(p_group_id, v_actor.id) THEN
+    RAISE EXCEPTION 'Azione non consentita: solo un amministratore del gruppo può eliminare i messaggi.';
+  END IF;
+
+  DELETE FROM public.chat_messages
+  WHERE id = p_message_id AND group_id = p_group_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Messaggio non trovato.';
+  END IF;
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.ls_register(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_login(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_logout(TEXT) TO anon, authenticated;
@@ -2041,6 +2068,7 @@ GRANT EXECUTE ON FUNCTION public.ls_toggle_reaction(TEXT, UUID, TEXT, UUID, TEXT
 GRANT EXECUTE ON FUNCTION public.ls_add_comment(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_send_chat_message(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_edit_chat_message(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_delete_chat_message(TEXT, UUID, UUID) TO anon, authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 5. SUPABASE REALTIME

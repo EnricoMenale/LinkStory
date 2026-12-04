@@ -130,6 +130,11 @@ export interface LinkStoryRepository {
     messageId: string,
     newMessage: string
   ): Promise<ChatMessage>;
+  deleteChatMessage(
+    token: string,
+    groupId: string,
+    messageId: string
+  ): Promise<void>;
 
   // Realtime / Live Sync subscription
   subscribeToUpdates(

@@ -1406,4 +1406,20 @@ export class LocalJsonStore {
     this.persist();
     return this.hydrateMessage(msg);
   }
+
+  public deleteChatMessage(
+    actor: User,
+    groupId: string,
+    messageId: string
+  ): void {
+    this.requireGroupAdmin(actor, groupId);
+    const idx = this.db.messages.findIndex(
+      (m) => m.id === messageId && m.groupId === groupId
+    );
+    if (idx === -1) {
+      throw new AppError('Messaggio non trovato.', 404);
+    }
+    this.db.messages.splice(idx, 1);
+    this.persist();
+  }
 }

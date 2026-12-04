@@ -442,6 +442,13 @@ export function App() {
     showToast('Messaggio modificato!');
   };
 
+  const handleDeleteChatMessage = async (messageId: string) => {
+    if (!token || !activeGroupId) return;
+    await repo.deleteChatMessage(token, activeGroupId, messageId);
+    await refreshSnapshot();
+    showToast('Messaggio eliminato.');
+  };
+
   const handleRequestScorePermission = async () => {
     if (!token || !activeGroupId) return;
     await repo.requestScoreEditPermission(token, activeGroupId);
@@ -943,6 +950,7 @@ export function App() {
                   onLeaveGroup={handleLeaveGroup}
                   onSendMessage={handleSendChatMessage}
                   onEditMessage={handleEditChatMessage}
+                  onDeleteMessage={handleDeleteChatMessage}
                   onRequestScorePermission={handleRequestScorePermission}
                   onRespondScoreRequest={handleRespondScoreRequest}
                 />

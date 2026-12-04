@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Clock,
   Crown,
   KeyRound,
@@ -11,6 +12,7 @@ import {
   Plus,
   Send,
   ShieldOff,
+  Trash2,
   Trophy,
   UserPlus,
   Users,
@@ -37,6 +39,7 @@ interface RightPanelProps {
   onLeaveGroup: (groupId: string) => Promise<void>;
   onSendMessage: (message: string) => Promise<void>;
   onEditMessage: (messageId: string, newMessage: string) => Promise<void>;
+  onDeleteMessage: (messageId: string) => Promise<void>;
   onRequestScorePermission: () => Promise<void>;
   onRespondScoreRequest: (
     messageId: string,
@@ -81,6 +84,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onLeaveGroup,
   onSendMessage,
   onEditMessage,
+  onDeleteMessage,
   onRequestScorePermission,
   onRespondScoreRequest,
 }) => {
@@ -97,7 +101,25 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [editingText, setEditingText] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Tendina "Elimina" visibile solo agli amministratori del gruppo
+  const [openMenuMsgId, setOpenMenuMsgId] = useState<string | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuMsgId) return;
+    const handleOutsideClick = () => setOpenMenuMsgId(null);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuMsgId(null);
+    };
+    document.addEventListener('click', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('click', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openMenuMsgId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -219,6 +241,63 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     } finally {
       setSavingEdit(false);
     }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    setChatWarning(null);
+    setOpenMenuMsgId(null);
+    setDeletingMsgId(messageId);
+    try {
+      await onDeleteMessage(messageId);
+    } catch (err) {
+      setChatWarning(
+        err instanceof Error ? err.message : 'Impossibile eliminare il messaggio.'
+      );
+    } finally {
+      setDeletingMsgId(null);
+    }
+  };
+
+  const renderAdminMessageMenu = (msgId: string) => {
+    if (!isGroupAdmin) return null;
+    const isMenuOpen = openMenuMsgId === msgId;
+    const isDeletingThis = deletingMsgId === msgId;
+
+    return (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          disabled={isDeletingThis}
+          onClick={() =>
+            setOpenMenuMsgId((prev) => (prev === msgId ? null : msgId))
+          }
+          className="rounded p-0.5 text-queens-muted transition hover:bg-black/5 hover:text-queens-ink disabled:opacity-50"
+          title="Opzioni messaggio"
+          aria-label="Opzioni messaggio"
+          aria-expanded={isMenuOpen}
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+        </button>
+
+        {isMenuOpen && (
+          <div
+            role="menu"
+            className="absolute right-0 top-full z-30 mt-1 min-w-[104px] rounded-xl border border-queens-border bg-white p-1 shadow-soft"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              disabled={isDeletingThis}
+              onClick={() => void handleDeleteMessage(msgId)}
+              className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft/80 disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3 shrink-0" />
+              <span>Elimina</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleRequestScoreEdit = async () => {
@@ -446,9 +525,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           {msg.message}
                         </p>
                       </div>
-                      <span className="shrink-0 text-[10px] text-amber-800/75">
-                        {formatTime(msg.createdAt)}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="text-[10px] text-amber-800/75">
+                          {formatTime(msg.createdAt)}
+                        </span>
+                        {renderAdminMessageMenu(msg.id)}
+                      </div>
                     </div>
                   </div>
                 );
@@ -474,9 +556,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                         <KeyRound className="h-3 w-3" />
                         <span>{authorHandle}</span>
                       </span>
-                      <span className="text-queens-muted">
-                        {formatTime(msg.createdAt)}
-                      </span>
+                      <div className="flex items-center gap-1 text-queens-muted">
+                        <span>{formatTime(msg.createdAt)}</span>
+                        {renderAdminMessageMenu(msg.id)}
+                      </div>
                     </div>
 
                     <p className="mt-1 text-queens-ink font-medium">{msg.message}</p>
@@ -579,7 +662,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <span className="font-bold text-queens-skyDeep">
                         {authorHandle}
                       </span>
-                      <div className="flex items-center gap-1.5 text-queens-muted">
+                      <div className="flex items-center gap-1 text-queens-muted">
                         <span>
                           {formatTime(msg.createdAt)}
                           {msg.editedAt ? ' · (modificato)' : ''}
@@ -595,6 +678,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             <Pencil className="h-3 w-3" />
                           </button>
                         )}
+                        {renderAdminMessageMenu(msg.id)}
                       </div>
                     </div>
 
