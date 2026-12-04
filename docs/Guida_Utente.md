@@ -75,9 +75,10 @@ Il punteggio premia i **primi 3 classificati** di ciascun puzzle giornaliero di 
   * **Patches** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
   * **Zip** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
 
-* **Regola del parimerito:** se due giocatori arrivano a parimerito al **1° posto**, entrambi prendono il punteggio pieno del primo (`3 pt` oppure `6 pt`) e il giocatore subito dopo prende direttamente il punteggio del **3° posto** (`1 pt` oppure `2 pt`).
+* **Regola del parimerito:** tutti i giocatori a parimerito valgono insieme **una singola posizione**. Ad esempio, se due giocatori arrivano a parimerito al **1° posto**, sono entrambi primi (`3 pt` o `6 pt`) e chi viene dopo viene considerato **2° posto** (`2 pt` o `4 pt`), poi **3° posto** (`1 pt` o `2 pt`); stesso funzionamento se nello stesso giorno ci sono più primi, più secondi e più terzi.
 
-### Classifica Generale e Filtri Toggle
+### Banner Leader, Classifica Generale e Filtri Toggle
+* **Banner di congratulazioni sopra il podio:** sopra al podio scorre un banner animato (con frasi simpatiche che variano periodicamente) dedicato a chi guida la classifica.
 * **Singoli Giochi** (menu a sinistra): mostrano il podio Top 3 e le barre proporzionali del singolo gioco, con punti totali e riepilogo dei podi ottenuti (`🥇 · 🥈 · 🥉`).
 * **Classifica Generale** (prima voce a sinistra): calcola automaticamente la somma dei punti ottenuti nei vari giochi.
 * **Punteggi parziali con i Toggle:** sotto il podio della Classifica Generale puoi cliccare sui pulsanti dei singoli giochi per attivarli o disattivarli e vedere subito la classifica parziale dei soli giochi scelti. La tua selezione resta attiva finché non la modifichi o clicchi **`Seleziona tutto`**.
@@ -103,7 +104,8 @@ Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente
 ## 6. Reazioni ai Punteggi, Commenti e Chat Solo Testo
 
 * **Reazioni e Commenti sui punteggi:** su ogni riga della classifica puoi cliccare un'emoji (`🔥`, `👑`, `👏`, `😂`, `🤯`, `💀`) oppure aprire il pop-up **`Commenta`** per vedere chi ha reagito e lasciare un messaggio dedicato a quel punteggio.
-* **Chat del Gruppo (`@username` e modifica entro 15 minuti):**
+* **Chat del Gruppo (`@username`, avvisi punteggi e modifica entro 15 minuti):**
   * Nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo; ogni messaggio mostra **`@username`** del mittente.
+  * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**.
   * Puoi **modificare un tuo messaggio entro 15 minuti dall'invio** cliccando l'icona della matita sul messaggio.
   * La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).

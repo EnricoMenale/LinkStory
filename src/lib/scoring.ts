@@ -44,9 +44,11 @@ export interface ResolvedDailyAward {
 }
 
 /**
- * Risolve una classifica giornaliera applicando automaticamente la regola del parimerito:
- * es. se due giocatori sono a parimerito al 1° posto, entrambi prendono il punteggio del 1° (3 o 6 pt)
- * e il giocatore successivo prende il punteggio del 3° posto (1 o 2 pt); dal 4° in poi 0 pt.
+ * Risolve una classifica giornaliera applicando la regola del parimerito denso ("dense rank"):
+ * tutti i giocatori a parimerito valgono insieme UNA singola posizione!
+ * - Se ci sono due (o più) primi, sono entrambi 1° posto (3 o 6 pt) e chi viene subito dopo è 2° posto (2 o 4 pt), poi 3° posto (1 o 2 pt).
+ * - Stesso discorso se nello stesso giorno ci sono più primi, più secondi e più terzi:
+ *   tutti i 1° prendono i punti del 1°, tutti i 2° i punti del 2° e tutti i 3° i punti del 3°.
  */
 export function resolveDailyPlacementsWithTies(
   placements: DailyPlacementInput[],
@@ -65,11 +67,21 @@ export function resolveDailyPlacementsWithTies(
     chosenPlace,
   }));
 
+  const hasFirstPlace = entries.some((e) => e.chosenPlace === 1);
+
   return entries.map((entry) => {
-    const strictlyAhead = entries.filter(
-      (other) => other.chosenPlace < entry.chosenPlace
-    ).length;
-    const effectiveRank = Math.max(entry.chosenPlace, 1 + strictlyAhead);
+    let effectiveRank: number;
+    if (hasFirstPlace) {
+      const distinctBetterPlaces = new Set(
+        entries
+          .filter((other) => other.chosenPlace < entry.chosenPlace)
+          .map((other) => other.chosenPlace)
+      ).size;
+      effectiveRank = 1 + distinctBetterPlaces;
+    } else {
+      effectiveRank = entry.chosenPlace;
+    }
+
     const pointsAwarded = getPointsForPlace(effectiveRank, pointsPerWin);
 
     return {
@@ -149,7 +161,7 @@ export function computeLeaderboard({
   let currentRank = 1;
   return rawRows.map((row, index) => {
     if (index > 0 && row.points < rawRows[index - 1].points) {
-      currentRank = index + 1;
+      currentRank += 1;
     }
 
     const barWidthPercent =

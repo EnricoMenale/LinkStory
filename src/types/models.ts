@@ -68,7 +68,7 @@ export interface ScoreComment {
   createdAt: string;
 }
 
-export type ChatMessageKind = 'text' | 'score_request';
+export type ChatMessageKind = 'text' | 'score_request' | 'score_notice';
 export type ScoreRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
 
 export interface ChatMessage {

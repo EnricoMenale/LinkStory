@@ -144,7 +144,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   Assegna Podio del Giorno (gestione automatica parimerito)
                 </p>
                 <p className="text-[11px] text-queens-muted">
-                  Se due giocatori sono a parimerito al 1° posto (+{firstPts} pt), il successivo prende automaticamente il 3° posto (+{thirdPts} pt).
+                  Ogni parimerito vale una posizione: puoi assegnare più 1° (+{firstPts} pt), più 2° (+{secondPts} pt) e più 3° (+{thirdPts} pt) nello stesso giorno.
                 </p>
               </div>
             </div>

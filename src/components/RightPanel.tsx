@@ -11,6 +11,7 @@ import {
   Plus,
   Send,
   ShieldOff,
+  Trophy,
   UserPlus,
   Users,
   X,
@@ -431,6 +432,27 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             messages.map((msg) => {
               const isMine = msg.userId === currentUser.id;
               const authorHandle = `@${msg.username || 'utente'}`;
+
+              if (msg.kind === 'score_notice') {
+                return (
+                  <div
+                    key={msg.id}
+                    className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <p className="font-semibold leading-snug break-words">
+                          {msg.message}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[10px] text-amber-800/75">
+                        {formatTime(msg.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
 
               if (msg.kind === 'score_request') {
                 const isStillActive =

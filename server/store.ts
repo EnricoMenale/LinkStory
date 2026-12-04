@@ -1006,10 +1006,37 @@ export class LocalJsonStore {
 
   // ==================== SCORES (PODIO 1°/2°/3° CON PARIMERITO & MANUALE) ====================
 
+  private appendScoreNotice(
+    actor: User,
+    groupId: string,
+    targetUser: User,
+    gameName: string,
+    oldPoints: number,
+    newPoints: number,
+    now: string
+  ): void {
+    if (oldPoints === newPoints) return;
+    const noticeText = `@${actor.username} ha modificato il punteggio di ${getDisplayName(
+      targetUser
+    )} (${gameName}) da ${oldPoints} a ${newPoints}`;
+
+    this.db.messages.push({
+      id: crypto.randomUUID(),
+      groupId,
+      userId: actor.id,
+      username: actor.username,
+      userFullName: getDisplayName(actor),
+      message: noticeText,
+      createdAt: now,
+      kind: 'score_notice',
+    });
+  }
+
   private applyPlacementToUser(
+    actor: User,
     groupId: string,
     game: Game,
-    targetUserId: string,
+    targetUser: User,
     effectiveRank: number,
     now: string
   ): ScoreEntry | null {
@@ -1020,9 +1047,10 @@ export class LocalJsonStore {
       (s) =>
         s.groupId === groupId &&
         s.gameId === game.id &&
-        s.userId === targetUserId
+        s.userId === targetUser.id
     );
 
+    const oldPoints = entry ? entry.points : 0;
     const addFirst = effectiveRank === 1 ? 1 : 0;
     const addSecond = effectiveRank === 2 ? 1 : 0;
     const addThird = effectiveRank === 3 ? 1 : 0;
@@ -1032,7 +1060,7 @@ export class LocalJsonStore {
         id: crypto.randomUUID(),
         groupId,
         gameId: game.id,
-        userId: targetUserId,
+        userId: targetUser.id,
         wins: addFirst,
         seconds: addSecond,
         thirds: addThird,
@@ -1047,6 +1075,16 @@ export class LocalJsonStore {
       entry.points = Math.max(0, entry.points + earned);
       entry.updatedAt = now;
     }
+
+    this.appendScoreNotice(
+      actor,
+      groupId,
+      targetUser,
+      game.name,
+      oldPoints,
+      entry.points,
+      now
+    );
 
     return { ...entry };
   }
@@ -1081,9 +1119,10 @@ export class LocalJsonStore {
 
     const now = new Date().toISOString();
     const updated = this.applyPlacementToUser(
+      actor,
       groupId,
       game,
-      targetUserId,
+      targetUser,
       place,
       now
     )!;
@@ -1092,9 +1131,8 @@ export class LocalJsonStore {
   }
 
   /**
-   * Assegna un'intera classifica giornaliera gestendo automaticamente i parimerito:
-   * es. se due giocatori sono a parimerito al 1° posto, entrambi prendono il punteggio del 1° (3 o 6 pt)
-   * e il giocatore subito dopo prende il punteggio del 3° posto (1 o 2 pt); dal 4° in giù 0 pt.
+   * Assegna un'intera classifica giornaliera gestendo automaticamente i parimerito densi:
+   * tutti quelli a parimerito valgono una posizione (più 1°, più 2°, più 3° nello stesso giorno).
    */
   public awardBatchPlacements(
     actor: User,
@@ -1111,6 +1149,7 @@ export class LocalJsonStore {
       throw new AppError('Seleziona almeno un piazzamento sul podio.', 400);
     }
 
+    const targetMap = new Map<string, User>();
     for (const item of placements) {
       const targetUser = this.db.users.find((u) => u.id === item.userId);
       if (
@@ -1120,6 +1159,7 @@ export class LocalJsonStore {
       ) {
         throw new AppError('Uno dei giocatori selezionati non fa parte del gruppo.', 404);
       }
+      targetMap.set(targetUser.id, targetUser);
     }
 
     const resolved = resolveDailyPlacementsWithTies(
@@ -1130,10 +1170,13 @@ export class LocalJsonStore {
     const updatedEntries: ScoreEntry[] = [];
 
     for (const award of resolved) {
+      const targetUser = targetMap.get(award.userId);
+      if (!targetUser) continue;
       const updated = this.applyPlacementToUser(
+        actor,
         groupId,
         game,
-        award.userId,
+        targetUser,
         award.effectiveRank,
         now
       );
@@ -1172,6 +1215,7 @@ export class LocalJsonStore {
     let entry = this.db.scores.find(
       (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
     );
+    const oldPoints = entry ? entry.points : 0;
     const now = new Date().toISOString();
 
     if (!entry) {
@@ -1196,6 +1240,16 @@ export class LocalJsonStore {
       }
       entry.updatedAt = now;
     }
+
+    this.appendScoreNotice(
+      actor,
+      groupId,
+      targetUser,
+      game.name,
+      oldPoints,
+      entry.points,
+      now
+    );
 
     this.persist();
     return { ...entry };

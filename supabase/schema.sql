@@ -155,18 +155,40 @@ CREATE TABLE IF NOT EXISTS public.chat_messages (
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   message TEXT NOT NULL CHECK (char_length(message) BETWEEN 1 AND 1000),
-  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request')),
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request', 'score_notice')),
   request_status TEXT CHECK (request_status IN ('pending', 'approved', 'rejected', 'revoked')),
   approved_until TIMESTAMPTZ,
   edited_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Migrazione idempotente colonne chat_messages se tabella già esistente
+-- Migrazione idempotente colonne e vincolo kind su chat_messages se tabella già esistente
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text';
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS request_status TEXT;
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS approved_until TIMESTAMPTZ;
 ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+
+DO $$
+DECLARE
+  v_con RECORD;
+BEGIN
+  FOR v_con IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'chat_messages'
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%kind%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.chat_messages DROP CONSTRAINT %I', v_con.conname);
+  END LOOP;
+
+  ALTER TABLE public.chat_messages
+    ADD CONSTRAINT chat_messages_kind_check
+    CHECK (kind IN ('text', 'score_request', 'score_notice'));
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON public.chat_messages (group_id, created_at);
 
@@ -1538,7 +1560,9 @@ DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_game public.games;
+  v_target public.users;
   v_score public.scores;
+  v_old_points INTEGER := 0;
   v_earned INTEGER;
   v_add_w INTEGER := 0;
   v_add_s INTEGER := 0;
@@ -1551,13 +1575,19 @@ BEGIN
   SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM public.group_members gm
-    JOIN public.users u ON u.id = gm.user_id
-    WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin'
-  ) THEN
+  SELECT u.* INTO v_target
+  FROM public.group_members gm
+  JOIN public.users u ON u.id = gm.user_id
+  WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin';
+
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Giocatore non presente nel gruppo selezionato.';
   END IF;
+
+  SELECT COALESCE(points, 0) INTO v_old_points
+  FROM public.scores
+  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
+  IF NOT FOUND THEN v_old_points := 0; END IF;
 
   IF p_place = 1 THEN
     v_earned := 3 * v_game.points_per_win;
@@ -1580,6 +1610,18 @@ BEGIN
     points = public.scores.points + v_earned,
     updated_at = NOW()
   RETURNING * INTO v_score;
+
+  IF v_old_points <> v_score.points THEN
+    INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+    VALUES (
+      p_group_id,
+      v_actor.id,
+      '@' || v_actor.username || ' ha modificato il punteggio di ' ||
+        trim(v_target.first_name || ' ' || v_target.last_name) ||
+        ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
+      'score_notice'
+    );
+  END IF;
 
   RETURN jsonb_build_object(
     'id', v_score.id,
@@ -1610,6 +1652,9 @@ DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_game public.games;
+  v_target public.users;
+  v_score public.scores;
+  v_old_points INTEGER;
   v_rec RECORD;
   v_effective_rank INTEGER;
   v_earned INTEGER;
@@ -1624,8 +1669,8 @@ BEGIN
     RAISE EXCEPTION 'Seleziona almeno un piazzamento sul podio.';
   END IF;
 
-  -- Calcola per ogni giocatore il rank effettivo col parimerito olimpico:
-  -- es. due giocatori a 1° -> entrambi rank 1 (3*W pt), il successivo -> rank 3 (1*W pt)
+  -- Regola del parimerito denso ("dense rank"):
+  -- tutti i giocatori a parimerito valgono una sola posizione (es. più 1°, più 2° e più 3° nello stesso giorno)
   FOR v_rec IN
     WITH dedup AS (
       SELECT DISTINCT ON ((elem->>'userId')::UUID)
@@ -1637,17 +1682,19 @@ BEGIN
     SELECT
       d.user_id,
       d.chosen_place,
-      GREATEST(
-        d.chosen_place,
-        1 + (SELECT COUNT(*)::INTEGER FROM dedup d2 WHERE d2.chosen_place < d.chosen_place)
-      ) AS effective_rank
+      CASE
+        WHEN EXISTS (SELECT 1 FROM dedup WHERE chosen_place = 1)
+          THEN DENSE_RANK() OVER (ORDER BY d.chosen_place ASC)::INTEGER
+        ELSE d.chosen_place
+      END AS effective_rank
     FROM dedup d
   LOOP
-    IF NOT EXISTS (
-      SELECT 1 FROM public.group_members gm
-      JOIN public.users u ON u.id = gm.user_id
-      WHERE gm.group_id = p_group_id AND gm.user_id = v_rec.user_id AND u.role <> 'admin'
-    ) THEN
+    SELECT u.* INTO v_target
+    FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND gm.user_id = v_rec.user_id AND u.role <> 'admin';
+
+    IF NOT FOUND THEN
       RAISE EXCEPTION 'Uno dei giocatori selezionati non fa parte del gruppo.';
     END IF;
 
@@ -1666,6 +1713,11 @@ BEGIN
     END IF;
 
     IF v_earned > 0 THEN
+      SELECT COALESCE(points, 0) INTO v_old_points
+      FROM public.scores
+      WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = v_rec.user_id;
+      IF NOT FOUND THEN v_old_points := 0; END IF;
+
       INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
       VALUES (p_group_id, p_game_id, v_rec.user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
       ON CONFLICT (group_id, game_id, user_id)
@@ -1674,7 +1726,20 @@ BEGIN
         seconds = public.scores.seconds + v_add_s,
         thirds = public.scores.thirds + v_add_t,
         points = public.scores.points + v_earned,
-        updated_at = NOW();
+        updated_at = NOW()
+      RETURNING * INTO v_score;
+
+      IF v_old_points <> v_score.points THEN
+        INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+        VALUES (
+          p_group_id,
+          v_actor.id,
+          '@' || v_actor.username || ' ha modificato il punteggio di ' ||
+            trim(v_target.first_name || ' ' || v_target.last_name) ||
+            ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
+          'score_notice'
+        );
+      END IF;
     END IF;
   END LOOP;
 
@@ -1717,22 +1782,30 @@ DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_game public.games;
+  v_target public.users;
   v_score public.scores;
+  v_old_points INTEGER := 0;
 BEGIN
   IF p_points IS NULL OR p_points < 0 OR p_points > 1000000 THEN
     RAISE EXCEPTION 'Il punteggio deve essere un numero intero maggiore o uguale a 0.';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM public.group_members gm
-    JOIN public.users u ON u.id = gm.user_id
-    WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin'
-  ) THEN
+  SELECT u.* INTO v_target
+  FROM public.group_members gm
+  JOIN public.users u ON u.id = gm.user_id
+  WHERE gm.group_id = p_group_id AND gm.user_id = p_target_user_id AND u.role <> 'admin';
+
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Giocatore non presente nel gruppo selezionato.';
   END IF;
 
   SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
+
+  SELECT COALESCE(points, 0) INTO v_old_points
+  FROM public.scores
+  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
+  IF NOT FOUND THEN v_old_points := 0; END IF;
 
   INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
   VALUES (p_group_id, p_game_id, p_target_user_id, 0, 0, 0, p_points, NOW())
@@ -1744,6 +1817,18 @@ BEGIN
     points = p_points,
     updated_at = NOW()
   RETURNING * INTO v_score;
+
+  IF v_old_points <> v_score.points THEN
+    INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+    VALUES (
+      p_group_id,
+      v_actor.id,
+      '@' || v_actor.username || ' ha modificato il punteggio di ' ||
+        trim(v_target.first_name || ' ' || v_target.last_name) ||
+        ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
+      'score_notice'
+    );
+  END IF;
 
   RETURN jsonb_build_object(
     'id', v_score.id,

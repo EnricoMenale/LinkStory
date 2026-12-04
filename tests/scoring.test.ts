@@ -143,7 +143,7 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
     expect(rows[2].barWidthPercent).toBe(4);
   });
 
-  it('assegna 3/2/1/0 pt per i giochi base e 6/4/2/0 pt per i giochi da peso 2, gestendo il parimerito al 1° posto', () => {
+  it('assegna 3/2/1/0 pt e 6/4/2/0 pt considerando ogni gruppo a parimerito come una singola posizione (più 1°, più 2°, più 3°)', () => {
     // Giochi peso 1 (SumBreak, Wend): 3, 2, 1, 0
     expect([1, 2, 3, 4].map((p) => getPointsForPlace(p, 1))).toEqual([
       3, 2, 1, 0,
@@ -154,12 +154,13 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
     ]);
 
     // Parimerito al 1° posto su gioco peso 1:
-    // u1 e u2 prendono entrambi 3 pt, u3 (subito dopo) prende il punteggio del 3° posto (1 pt)!
+    // u1 e u2 sono entrambi primi (3 pt), u3 subito dopo è 2° (2 pt), u4 è 3° (1 pt)!
     const tiedWeight1 = resolveDailyPlacementsWithTies(
       [
         { userId: 'u1', place: 1 },
         { userId: 'u2', place: 1 },
         { userId: 'u3', place: 2 },
+        { userId: 'u4', place: 3 },
       ],
       1
     );
@@ -168,24 +169,48 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
     ).toEqual([
       ['u1', 1, 3],
       ['u2', 1, 3],
-      ['u3', 3, 1],
+      ['u3', 2, 2],
+      ['u4', 3, 1],
     ]);
 
-    // Parimerito al 1° posto su gioco peso 2 (Queens): 6 pt, 6 pt e 2 pt al successivo
-    const tiedWeight2 = resolveDailyPlacementsWithTies(
+    // Stesso giorno con più primi, più secondi e più terzi su gioco peso 2 (Queens):
+    const multiTiesWeight2 = resolveDailyPlacementsWithTies(
       [
         { userId: 'u1', place: 1 },
         { userId: 'u2', place: 1 },
         { userId: 'u3', place: 2 },
+        { userId: 'u4', place: 2 },
+        { userId: 'u5', place: 3 },
+        { userId: 'u6', place: 3 },
       ],
       2
     );
     expect(
-      tiedWeight2.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
+      multiTiesWeight2.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
     ).toEqual([
       ['u1', 1, 6],
       ['u2', 1, 6],
-      ['u3', 3, 2],
+      ['u3', 2, 4],
+      ['u4', 2, 4],
+      ['u5', 3, 2],
+      ['u6', 3, 2],
+    ]);
+
+    // Anche nella classifica generale i parimerito valgono una singola posizione (rank denso 1, 1, 2)
+    const tiedBoard = computeLeaderboard({
+      members: users,
+      games,
+      scores: [
+        { id: 't1', groupId: 'g1', gameId: 'game-queens', userId: 'u1', wins: 1, points: 6, updatedAt: now },
+        { id: 't2', groupId: 'g1', gameId: 'game-queens', userId: 'u2', wins: 1, points: 6, updatedAt: now },
+        { id: 't3', groupId: 'g1', gameId: 'game-queens', userId: 'u3', wins: 0, seconds: 1, points: 4, updatedAt: now },
+      ],
+      activeView: 'game-queens',
+    });
+    expect(tiedBoard.map((r) => [r.user.id, r.rank])).toEqual([
+      ['u1', 1],
+      ['u2', 1],
+      ['u3', 2],
     ]);
   });
 });

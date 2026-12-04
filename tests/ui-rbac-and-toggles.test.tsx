@@ -279,6 +279,24 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.queryByRole('button', { name: /Aggiungi Utente/i })
     ).not.toBeInTheDocument();
 
+    // 3b. Banner di congratulazioni a scorrimento sopra il podio (che varia frase ai cicli successivi) + avvisi modifica punteggio in chat
+    const banner = screen.getByLabelText(
+      /Banner congratulazioni primo classificato/i
+    );
+    expect(banner).toBeInTheDocument();
+    expect(banner.textContent).toContain('Marco Rossi');
+    const initialBannerText = banner.textContent;
+    const marqueeTrack = banner.querySelector('.ls-pacman-track')!;
+    fireEvent.animationIteration(marqueeTrack);
+    fireEvent.animationIteration(marqueeTrack);
+    expect(banner.textContent).not.toBe(initialBannerText);
+
+    expect(
+      screen.getByText(
+        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+      )
+    ).toBeInTheDocument();
+
     // 4. Disattiva 2 giochi (Queens -6pt e Patches -4pt) -> Marco scende a 3 pt e resta stabile durante il polling
     await waitFor(() => {
       expect(screen.getAllByText('13 pt').length).toBeGreaterThan(0);

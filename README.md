@@ -16,12 +16,13 @@ Web App leggera, responsive e accessibile tramite link da qualsiasi dispositivo 
   * I membri non-amministratori del gruppo possono inviare con un clic una **richiesta nella chat del gruppo**.
   * Quando l'amministratore del gruppo la approva in chat, il membro ottiene per **15 minuti** (o fino a revoca) il permesso temporaneo di aggiornare i punteggi, mentre ogni altra azione riservata (rimozione/aggiunta membri, approvazione richieste, creazione giochi/utenti globali) rimane rigorosamente bloccata lato UI e server/DB.
 * **Ruolo `Admin` di Sistema:** vede esclusivamente i pulsanti **`+ Aggiungi Gioco`** e **`+ Aggiungi Utente`** (nascosti a tutti gli altri utenti) per gestire il catalogo globale dei giochi e creare manualmente account utente.
-* **Punteggi sul Podio (1° / 2° / 3°), Parimerito & Filtri Parziali Stabili:**
+* **Punteggi sul Podio (1° / 2° / 3°), Parimerito Denso, Banner Leader & Filtri Parziali Stabili:**
   * Scala **`3 / 2 / 1 pt`** (altri `0 pt`): **SumBreak**, **Wend**
   * Scala **`6 / 4 / 2 pt`** (altri `0 pt`): **Queens**, **Patches**, **Zip**
-  * Bottoni rapidi **`Primo posto`**, **`Secondo posto`**, **`Terzo posto`** e pannello **`Assegna con parimerito`** (es. parimerito al 1° posto assegna punti pieni a entrambi i primi e il punteggio del 3° al successivo).
+  * Bottoni rapidi **`Primo posto`**, **`Secondo posto`**, **`Terzo posto`** e pannello **`Assegna con parimerito`** con regola del parimerito denso (tutti quelli a parimerito valgono una posizione: possono esserci più primi, più secondi e più terzi nello stesso giorno).
+  * **Banner di congratulazioni a scorrimento (effetto Pac-Man)** sopra il podio con frasi simpatiche dinamiche rivolte al leader della classifica.
   * Somma automatica nella **Classifica Generale** con filtri toggle persistenti durante la sessione e pulsante **`Seleziona tutto`**.
-* **Chat di Gruppo Solo Testo:** visualizza **`@username`** dei mittenti e consente la modifica dei propri messaggi **entro 15 minuti dall'invio**.
+* **Chat di Gruppo Solo Testo & Avvisi Automatici:** visualizza **`@username`** dei mittenti, mostra avvisi automatici **`@username ha modificato il punteggio di ... da x a y`** ad ogni modifica punteggi e consente la modifica dei propri messaggi **entro 15 minuti dall'invio**.
 
 ---
 

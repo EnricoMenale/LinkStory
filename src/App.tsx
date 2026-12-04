@@ -15,6 +15,7 @@ import {
 import { AuthGate } from './components/AuthGate';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { LeaderCongratsBanner } from './components/LeaderCongratsBanner';
 import { Podium } from './components/Podium';
 import { GameToggleBar } from './components/GameToggleBar';
 import { LeaderboardList } from './components/LeaderboardList';
@@ -876,6 +877,14 @@ export function App() {
                     </div>
                   ) : (
                     <>
+                      {/* 0. Banner simpatico a scorrimento (effetto Pac-Man) sopra il podio */}
+                      <LeaderCongratsBanner
+                        rows={leaderboardRows}
+                        sectionLabel={
+                          activeGame ? activeGame.name : 'Classifica Generale'
+                        }
+                      />
+
                       {/* 1. Podio Top 3 */}
                       <Podium
                         rows={leaderboardRows}

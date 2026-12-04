@@ -61,7 +61,7 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
     ).toThrow(/non i gruppi privati/i);
   });
 
-  it('assegna 3/2/1 pt e 6/4/2 pt sul podio e applica il parimerito al 1° posto', () => {
+  it('assegna 3/2/1 pt e 6/4/2 pt con parimerito denso e invia automaticamente in chat gli avvisi di modifica punteggio', () => {
     const alice = store.register({
       firstName: 'Alice',
       lastName: 'Verdi',
@@ -107,7 +107,12 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
       store.awardPlacement(alice, group.id, 'game-queens', carla.id, 3).points
     ).toBe(2);
 
-    // Parimerito al 1° posto su SumBreak (peso 1 -> 3 pt a entrambi i primi, 1 pt al successivo!)
+    // Modifica manuale di Bob su Queens da 4 a 10
+    expect(
+      store.setScoreManual(alice, group.id, 'game-queens', bob.id, 10).points
+    ).toBe(10);
+
+    // Parimerito al 1° posto su SumBreak (peso 1 -> 3 pt a entrambi i primi, 2 pt al secondo che viene subito dopo!)
     store.awardBatchPlacements(alice, group.id, 'game-sumbreak', [
       { userId: alice.id, place: 1 },
       { userId: bob.id, place: 1 },
@@ -118,7 +123,24 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
     const sumScores = snap.scores.filter((s) => s.gameId === 'game-sumbreak');
     expect(sumScores.find((s) => s.userId === alice.id)?.points).toBe(3);
     expect(sumScores.find((s) => s.userId === bob.id)?.points).toBe(3);
-    expect(sumScores.find((s) => s.userId === carla.id)?.points).toBe(1);
+    expect(sumScores.find((s) => s.userId === carla.id)?.points).toBe(2);
+
+    // Verifica avvisi automatici in chat ("@alice_v ha modificato il punteggio di ... da x a y")
+    const notices = snap.messages.filter((m) => m.kind === 'score_notice');
+    expect(notices.map((n) => n.message)).toEqual([
+      '@alice_v ha modificato il punteggio di Alice Verdi (Queens) da 0 a 6',
+      '@alice_v ha modificato il punteggio di Bob Neri (Queens) da 0 a 4',
+      '@alice_v ha modificato il punteggio di Carla Gialli (Queens) da 0 a 2',
+      '@alice_v ha modificato il punteggio di Bob Neri (Queens) da 4 a 10',
+      '@alice_v ha modificato il punteggio di Alice Verdi (SumBreak) da 0 a 3',
+      '@alice_v ha modificato il punteggio di Bob Neri (SumBreak) da 0 a 3',
+      '@alice_v ha modificato il punteggio di Carla Gialli (SumBreak) da 0 a 2',
+    ]);
+
+    // Gli avvisi di sistema non possono essere modificati
+    expect(() =>
+      store.editChatMessage(alice, group.id, notices[0].id, 'Manomissione')
+    ).toThrow(/non è modificabile/i);
   });
 
   it('mostra username in chat e permette la modifica del messaggio solo entro 15 minuti dall invio', () => {
