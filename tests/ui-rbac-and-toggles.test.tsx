@@ -800,4 +800,91 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.queryByRole('button', { name: /Primo posto/i })
     ).not.toBeInTheDocument();
   });
+
+  it('mantiene persistente la scelta Nascondi/Mostra avvisi dopo logout e nuovo login', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Avvisi',
+      memberUsernames: [],
+    });
+    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+        )
+      ).toBeInTheDocument();
+    });
+
+    // Nasconde gli avvisi
+    fireEvent.click(screen.getByRole('button', { name: /Nascondi avvisi \(1\)/i }));
+    expect(
+      screen.queryByText(
+        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+      )
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Mostra avvisi \(1\)/i })
+    ).toBeInTheDocument();
+
+    // Logout e nuovo login: gli avvisi devono restare nascosti
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userInput2 = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userInput2, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Mostra avvisi \(1\)/i })
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(
+        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+      )
+    ).not.toBeInTheDocument();
+
+    // Ora l'utente mostra di nuovo gli avvisi e rifà logout/login: devono restare visibili
+    fireEvent.click(screen.getByRole('button', { name: /Mostra avvisi \(1\)/i }));
+    expect(
+      screen.getByText(
+        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userInput3 = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userInput3, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+        )
+      ).toBeInTheDocument();
+    });
+  });
 });

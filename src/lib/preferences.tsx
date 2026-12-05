@@ -45,7 +45,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
   const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
   const [lang, setLangState] = useState<Language>(readInitialLang);
 
-  // Sincronizza classe html.dark e attributo data-theme / lang sul documento
+  // Sincronizza classe html.dark, attributo data-theme e meta color-scheme/theme-color (evita auto-darkening mobile)
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -54,6 +54,16 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({
       root.classList.remove('dark');
     }
     root.setAttribute('data-theme', theme);
+
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) {
+      colorSchemeMeta.setAttribute('content', theme === 'dark' ? 'dark' : 'only light');
+    }
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', theme === 'dark' ? '#0F172A' : '#4A7CE0');
+    }
+
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {

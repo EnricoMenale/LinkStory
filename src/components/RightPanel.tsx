@@ -30,6 +30,43 @@ import { sanitizePlainText } from '../lib/validation';
 import type { ChatMessage, Group, ScoreEditGrant, User } from '../types/models';
 
 const CHAT_EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minuti
+const NOTICE_PREFS_STORAGE_PREFIX = 'linkstory_notice_prefs_';
+
+interface NoticeVisibilityPrefs {
+  defaultHidden: boolean;
+  overrides: Record<string, boolean>;
+}
+
+function readNoticeVisibilityPrefs(userId: string): NoticeVisibilityPrefs {
+  try {
+    const raw = window.localStorage.getItem(`${NOTICE_PREFS_STORAGE_PREFIX}${userId}`);
+    if (!raw) return { defaultHidden: false, overrides: {} };
+    const parsed = JSON.parse(raw) as Partial<NoticeVisibilityPrefs>;
+    return {
+      defaultHidden: Boolean(parsed.defaultHidden),
+      overrides:
+        parsed.overrides && typeof parsed.overrides === 'object'
+          ? (parsed.overrides as Record<string, boolean>)
+          : {},
+    };
+  } catch {
+    return { defaultHidden: false, overrides: {} };
+  }
+}
+
+function writeNoticeVisibilityPrefs(
+  userId: string,
+  prefs: NoticeVisibilityPrefs
+): void {
+  try {
+    window.localStorage.setItem(
+      `${NOTICE_PREFS_STORAGE_PREFIX}${userId}`,
+      JSON.stringify(prefs)
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface RightPanelProps {
   currentUser: User;
@@ -125,10 +162,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
-  // Tendine "Nascondi avvisi" / "Mostra avvisi" per blocchi contigui di avvisi (visibili a tutti)
-  const [hiddenNoticeGroups, setHiddenNoticeGroups] = useState<
-    Record<string, boolean>
-  >({});
+  // Tendine "Nascondi avvisi" / "Mostra avvisi" persistenti per utente tra login e refresh
+  const [noticePrefs, setNoticePrefs] = useState<NoticeVisibilityPrefs>(() =>
+    readNoticeVisibilityPrefs(currentUser.id)
+  );
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -138,7 +175,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   );
 
   useEffect(() => {
-    setHiddenNoticeGroups({});
+    setNoticePrefs(readNoticeVisibilityPrefs(currentUser.id));
+  }, [currentUser.id]);
+
+  useEffect(() => {
     setSendAsNotice(false);
   }, [activeGroup?.id]);
 
@@ -187,6 +227,30 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     }
     return blocks;
   }, [messages]);
+
+  // Fissa lo stato iniziale dei blocchi appena comparsi usando defaultHidden,
+  // così nascondere un blocco non chiude gli altri già visibili ma ricorda la preferenza per nuovi avvisi e login futuri
+  useEffect(() => {
+    const noticeKeys = chatBlocks
+      .filter((b): b is Extract<ChatRenderBlock, { type: 'notice_group' }> => b.type === 'notice_group')
+      .map((b) => b.groupKey);
+    if (noticeKeys.length === 0) return;
+
+    setNoticePrefs((prev) => {
+      const missing = noticeKeys.filter((k) => prev.overrides[k] === undefined);
+      if (missing.length === 0) return prev;
+      const nextOverrides = { ...prev.overrides };
+      for (const k of missing) {
+        nextOverrides[k] = prev.defaultHidden;
+      }
+      const next: NoticeVisibilityPrefs = {
+        defaultHidden: prev.defaultHidden,
+        overrides: nextOverrides,
+      };
+      writeNoticeVisibilityPrefs(currentUser.id, next);
+      return next;
+    });
+  }, [chatBlocks, currentUser.id]);
 
   const canLeaveActiveGroup =
     Boolean(activeGroup) &&
@@ -346,10 +410,19 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   };
 
   const toggleNoticeGroup = (groupKey: string) => {
-    setHiddenNoticeGroups((prev) => ({
-      ...prev,
-      [groupKey]: !prev[groupKey],
-    }));
+    setNoticePrefs((prev) => {
+      const currentlyHidden = prev.overrides[groupKey] ?? prev.defaultHidden;
+      const nextHidden = !currentlyHidden;
+      const next: NoticeVisibilityPrefs = {
+        defaultHidden: nextHidden,
+        overrides: {
+          ...prev.overrides,
+          [groupKey]: nextHidden,
+        },
+      };
+      writeNoticeVisibilityPrefs(currentUser.id, next);
+      return next;
+    });
   };
 
   const renderAdminMessageMenu = (msgId: string) => {
@@ -649,7 +722,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           ) : (
             chatBlocks.map((block) => {
               if (block.type === 'notice_group') {
-                const isHidden = Boolean(hiddenNoticeGroups[block.groupKey]);
+                const isHidden =
+                  noticePrefs.overrides[block.groupKey] ?? noticePrefs.defaultHidden;
                 const count = block.notices.length;
 
                 return (

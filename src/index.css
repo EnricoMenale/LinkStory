@@ -4,6 +4,7 @@
 
 @layer base {
   :root {
+    color-scheme: only light;
     --q-canvas: 249 250 252;        /* #F9FAFC */
     --q-surface: 255 255 255;       /* #FFFFFF */
     --q-border: 229 233 242;        /* #E5E9F2 */
