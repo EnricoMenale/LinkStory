@@ -105,9 +105,21 @@ CREATE TABLE IF NOT EXISTS public.group_score_grants (
 CREATE INDEX IF NOT EXISTS idx_group_score_grants_expires
   ON public.group_score_grants (group_id, expires_at);
 
+CREATE TABLE IF NOT EXISTS public.seasons (
+  number INTEGER PRIMARY KEY CHECK (number >= 1),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ended_at TIMESTAMPTZ
+);
+
+INSERT INTO public.seasons (number, status)
+VALUES (1, 'active')
+ON CONFLICT (number) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS public.scores (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
   game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   wins INTEGER NOT NULL DEFAULT 0 CHECK (wins >= 0),
@@ -115,32 +127,100 @@ CREATE TABLE IF NOT EXISTS public.scores (
   thirds INTEGER NOT NULL DEFAULT 0 CHECK (thirds >= 0),
   points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (group_id, game_id, user_id)
+  UNIQUE (group_id, season_number, game_id, user_id)
 );
 
--- Migrazione idempotente colonne podio su scores
+-- Migrazione idempotente colonne podio e stagioni su scores
 ALTER TABLE public.scores ADD COLUMN IF NOT EXISTS seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.scores ADD COLUMN IF NOT EXISTS thirds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.scores ADD COLUMN IF NOT EXISTS season_number INTEGER NOT NULL DEFAULT 1;
 
-CREATE INDEX IF NOT EXISTS idx_scores_group_id ON public.scores (group_id);
-CREATE INDEX IF NOT EXISTS idx_scores_group_game ON public.scores (group_id, game_id);
+DO $$
+DECLARE
+  v_con RECORD;
+BEGIN
+  FOR v_con IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'scores'
+      AND c.contype = 'u'
+  LOOP
+    EXECUTE format('ALTER TABLE public.scores DROP CONSTRAINT %I', v_con.conname);
+  END LOOP;
+
+  ALTER TABLE public.scores
+    ADD CONSTRAINT scores_group_season_game_user_key
+    UNIQUE (group_id, season_number, game_id, user_id);
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_scores_group_id ON public.scores (group_id, season_number);
+CREATE INDEX IF NOT EXISTS idx_scores_group_game ON public.scores (group_id, season_number, game_id);
+
+-- Tracciamento 1° posti giornalieri e Bonus En Plein (+3 pt per 1° posto in tutti i giochi nello stesso giorno)
+CREATE TABLE IF NOT EXISTS public.daily_first_places (
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
+  day_date DATE NOT NULL,
+  game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (group_id, season_number, day_date, game_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.daily_sweep_bonuses (
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
+  day_date DATE NOT NULL,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  points INTEGER NOT NULL DEFAULT 3 CHECK (points >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (group_id, season_number, day_date, user_id)
+);
 
 CREATE TABLE IF NOT EXISTS public.score_reactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
   game_id TEXT NOT NULL,
   target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   emoji TEXT NOT NULL CHECK (char_length(emoji) BETWEEN 1 AND 8),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (group_id, game_id, target_user_id, user_id, emoji)
+  UNIQUE (group_id, season_number, game_id, target_user_id, user_id, emoji)
 );
 
-CREATE INDEX IF NOT EXISTS idx_score_reactions_group ON public.score_reactions (group_id);
+ALTER TABLE public.score_reactions ADD COLUMN IF NOT EXISTS season_number INTEGER NOT NULL DEFAULT 1;
+
+DO $$
+DECLARE
+  v_con RECORD;
+BEGIN
+  FOR v_con IN
+    SELECT c.conname
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'score_reactions'
+      AND c.contype = 'u'
+  LOOP
+    EXECUTE format('ALTER TABLE public.score_reactions DROP CONSTRAINT %I', v_con.conname);
+  END LOOP;
+
+  ALTER TABLE public.score_reactions
+    ADD CONSTRAINT score_reactions_group_season_game_target_user_emoji_key
+    UNIQUE (group_id, season_number, game_id, target_user_id, user_id, emoji);
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_score_reactions_group ON public.score_reactions (group_id, season_number);
 
 CREATE TABLE IF NOT EXISTS public.score_comments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
   game_id TEXT NOT NULL,
   target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
@@ -148,14 +228,15 @@ CREATE TABLE IF NOT EXISTS public.score_comments (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_score_comments_group ON public.score_comments (group_id, created_at);
+ALTER TABLE public.score_comments ADD COLUMN IF NOT EXISTS season_number INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS idx_score_comments_group ON public.score_comments (group_id, season_number, created_at);
 
 CREATE TABLE IF NOT EXISTS public.chat_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   message TEXT NOT NULL CHECK (char_length(message) BETWEEN 1 AND 1000),
-  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request', 'score_notice')),
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'score_request', 'score_notice', 'group_notice')),
   request_status TEXT CHECK (request_status IN ('pending', 'approved', 'rejected', 'revoked')),
   approved_until TIMESTAMPTZ,
   edited_at TIMESTAMPTZ,
@@ -187,7 +268,7 @@ BEGIN
 
   ALTER TABLE public.chat_messages
     ADD CONSTRAINT chat_messages_kind_check
-    CHECK (kind IN ('text', 'score_request', 'score_notice'));
+    CHECK (kind IN ('text', 'score_request', 'score_notice', 'group_notice'));
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON public.chat_messages (group_id, created_at);
@@ -204,10 +285,22 @@ ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_score_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.seasons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.scores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_first_places ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_sweep_bonuses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.score_reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.score_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "realtime_read_seasons" ON public.seasons;
+CREATE POLICY "realtime_read_seasons" ON public.seasons FOR SELECT USING (TRUE);
+
+DROP POLICY IF EXISTS "deny_direct_daily_first_places" ON public.daily_first_places;
+CREATE POLICY "deny_direct_daily_first_places" ON public.daily_first_places FOR ALL USING (FALSE);
+
+DROP POLICY IF EXISTS "deny_direct_daily_sweep_bonuses" ON public.daily_sweep_bonuses;
+CREATE POLICY "deny_direct_daily_sweep_bonuses" ON public.daily_sweep_bonuses FOR ALL USING (FALSE);
 
 DROP POLICY IF EXISTS "deny_all_credentials" ON public.user_credentials;
 CREATE POLICY "deny_all_credentials" ON public.user_credentials FOR ALL USING (FALSE);
@@ -654,6 +747,159 @@ BEGIN
     ),
     '[]'::jsonb
   );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_list_seasons(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.seasons) THEN
+    INSERT INTO public.seasons (number, status) VALUES (1, 'active') ON CONFLICT DO NOTHING;
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'number', s.number,
+          'status', s.status,
+          'startedAt', s.started_at,
+          'endedAt', s.ended_at
+        ) ORDER BY s.number ASC
+      )
+      FROM public.seasons s
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_current_season_number()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_num INTEGER;
+BEGIN
+  SELECT number INTO v_num
+  FROM public.seasons
+  WHERE status = 'active'
+  ORDER BY number DESC
+  LIMIT 1;
+
+  IF v_num IS NULL THEN
+    SELECT COALESCE(MAX(number), 0) + 1 INTO v_num FROM public.seasons;
+    INSERT INTO public.seasons (number, status)
+    VALUES (v_num, 'active')
+    ON CONFLICT (number) DO UPDATE SET status = 'active';
+  END IF;
+
+  RETURN v_num;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_end_season(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_curr INTEGER;
+  v_next public.seasons;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  v_curr := public._ls_current_season_number();
+
+  UPDATE public.seasons
+  SET status = 'completed', ended_at = NOW()
+  WHERE status = 'active';
+
+  INSERT INTO public.seasons (number, status, started_at)
+  VALUES (v_curr + 1, 'active', NOW())
+  RETURNING * INTO v_next;
+
+  DELETE FROM public.group_score_grants;
+
+  RETURN jsonb_build_object(
+    'number', v_next.number,
+    'status', v_next.status,
+    'startedAt', v_next.started_at,
+    'endedAt', v_next.ended_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public._ls_check_and_award_daily_sweep(
+  p_actor public.users,
+  p_group_id UUID,
+  p_season_number INTEGER,
+  p_target public.users,
+  p_game_id UUID
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_today DATE := (NOW() AT TIME ZONE 'Europe/Rome')::DATE;
+  v_total_games INTEGER;
+  v_won_today INTEGER;
+BEGIN
+  SELECT COUNT(*)::INTEGER INTO v_total_games FROM public.games;
+  IF v_total_games <= 0 THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.daily_first_places (group_id, season_number, day_date, game_id, user_id)
+  VALUES (p_group_id, p_season_number, v_today, p_game_id, p_target.id)
+  ON CONFLICT DO NOTHING;
+
+  IF EXISTS (
+    SELECT 1 FROM public.daily_sweep_bonuses
+    WHERE group_id = p_group_id
+      AND season_number = p_season_number
+      AND day_date = v_today
+      AND user_id = p_target.id
+  ) THEN
+    RETURN;
+  END IF;
+
+  SELECT COUNT(DISTINCT d.game_id)::INTEGER INTO v_won_today
+  FROM public.daily_first_places d
+  JOIN public.games g ON g.id = d.game_id
+  WHERE d.group_id = p_group_id
+    AND d.season_number = p_season_number
+    AND d.day_date = v_today
+    AND d.user_id = p_target.id;
+
+  IF v_won_today >= v_total_games THEN
+    INSERT INTO public.daily_sweep_bonuses (group_id, season_number, day_date, user_id, points)
+    VALUES (p_group_id, p_season_number, v_today, p_target.id, 3)
+    ON CONFLICT DO NOTHING;
+
+    INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+    VALUES (
+      p_group_id,
+      p_actor.id,
+      '🌟 Bonus En Plein! ' || trim(p_target.first_name || ' ' || p_target.last_name) ||
+        ' è arrivato 1° in tutti i giochi di oggi e riceve +3 punti bonus!',
+      'score_notice'
+    );
+  END IF;
 END;
 $$;
 
@@ -1200,6 +1446,8 @@ BEGIN
   END IF;
 
   DELETE FROM public.scores WHERE group_id = p_group_id AND user_id = p_target_user_id;
+  DELETE FROM public.daily_first_places WHERE group_id = p_group_id AND user_id = p_target_user_id;
+  DELETE FROM public.daily_sweep_bonuses WHERE group_id = p_group_id AND user_id = p_target_user_id;
   DELETE FROM public.group_score_grants WHERE group_id = p_group_id AND user_id = p_target_user_id;
 
   UPDATE public.chat_messages
@@ -1260,7 +1508,13 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(p_token TEXT, p_group_id UUID)
+DROP FUNCTION IF EXISTS public.ls_get_group_snapshot(TEXT, UUID);
+
+CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(
+  p_token TEXT,
+  p_group_id UUID,
+  p_season_number INTEGER DEFAULT NULL
+)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -1269,8 +1523,18 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_current_season INTEGER := public._ls_current_season_number();
+  v_target_season INTEGER;
   v_group_json JSONB;
 BEGIN
+  IF p_season_number IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.seasons WHERE number = p_season_number
+  ) THEN
+    v_target_season := p_season_number;
+  ELSE
+    v_target_season := v_current_season;
+  END IF;
+
   SELECT elem INTO v_group_json
   FROM jsonb_array_elements(public.ls_list_groups(p_token)) elem
   WHERE elem->>'id' = p_group_id::text
@@ -1278,12 +1542,15 @@ BEGIN
 
   RETURN jsonb_build_object(
     'group', v_group_json,
+    'seasonNumber', v_target_season,
+    'currentSeasonNumber', v_current_season,
     'scores', COALESCE(
       (
         SELECT jsonb_agg(
           jsonb_build_object(
             'id', s.id,
             'groupId', s.group_id,
+            'seasonNumber', s.season_number,
             'gameId', s.game_id,
             'userId', s.user_id,
             'wins', s.wins,
@@ -1294,7 +1561,32 @@ BEGIN
           )
         )
         FROM public.scores s
-        WHERE s.group_id = p_group_id
+        WHERE s.group_id = p_group_id AND s.season_number = v_target_season
+      ),
+      '[]'::jsonb
+    ),
+    'bonusScores', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'groupId', b.group_id,
+            'seasonNumber', b.season_number,
+            'userId', b.user_id,
+            'sweepsCount', b.sweeps_count,
+            'bonusPoints', b.bonus_points
+          )
+        )
+        FROM (
+          SELECT
+            group_id,
+            season_number,
+            user_id,
+            COUNT(*)::INTEGER AS sweeps_count,
+            SUM(points)::INTEGER AS bonus_points
+          FROM public.daily_sweep_bonuses
+          WHERE group_id = p_group_id AND season_number = v_target_season
+          GROUP BY group_id, season_number, user_id
+        ) b
       ),
       '[]'::jsonb
     ),
@@ -1304,6 +1596,7 @@ BEGIN
           jsonb_build_object(
             'id', r.id,
             'groupId', r.group_id,
+            'seasonNumber', r.season_number,
             'gameId', r.game_id,
             'targetUserId', r.target_user_id,
             'userId', r.user_id,
@@ -1314,7 +1607,7 @@ BEGIN
         )
         FROM public.score_reactions r
         JOIN public.users u ON u.id = r.user_id
-        WHERE r.group_id = p_group_id
+        WHERE r.group_id = p_group_id AND r.season_number = v_target_season
       ),
       '[]'::jsonb
     ),
@@ -1324,6 +1617,7 @@ BEGIN
           jsonb_build_object(
             'id', c.id,
             'groupId', c.group_id,
+            'seasonNumber', c.season_number,
             'gameId', c.game_id,
             'targetUserId', c.target_user_id,
             'userId', c.user_id,
@@ -1334,7 +1628,7 @@ BEGIN
         )
         FROM public.score_comments c
         JOIN public.users u ON u.id = c.user_id
-        WHERE c.group_id = p_group_id
+        WHERE c.group_id = p_group_id AND c.season_number = v_target_season
       ),
       '[]'::jsonb
     ),
@@ -1361,21 +1655,24 @@ BEGIN
       ),
       '[]'::jsonb
     ),
-    'scoreGrants', COALESCE(
-      (
-        SELECT jsonb_agg(
-          jsonb_build_object(
-            'groupId', sg.group_id,
-            'userId', sg.user_id,
-            'grantedBy', sg.granted_by,
-            'expiresAt', sg.expires_at
+    'scoreGrants', CASE
+      WHEN v_target_season = v_current_season THEN COALESCE(
+        (
+          SELECT jsonb_agg(
+            jsonb_build_object(
+              'groupId', sg.group_id,
+              'userId', sg.user_id,
+              'grantedBy', sg.granted_by,
+              'expiresAt', sg.expires_at
+            )
           )
-        )
-        FROM public.group_score_grants sg
-        WHERE sg.group_id = p_group_id AND sg.expires_at > NOW()
-      ),
-      '[]'::jsonb
-    ),
+          FROM public.group_score_grants sg
+          WHERE sg.group_id = p_group_id AND sg.expires_at > NOW()
+        ),
+        '[]'::jsonb
+      )
+      ELSE '[]'::jsonb
+    END,
     'pendingGroupInvitations', CASE
       WHEN public._ls_is_group_admin(p_group_id, v_actor.id) THEN COALESCE(
         (
@@ -1559,6 +1856,7 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
   v_game public.games;
   v_target public.users;
   v_score public.scores;
@@ -1586,7 +1884,10 @@ BEGIN
 
   SELECT COALESCE(points, 0) INTO v_old_points
   FROM public.scores
-  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
+  WHERE group_id = p_group_id
+    AND season_number = v_season
+    AND game_id = p_game_id
+    AND user_id = p_target_user_id;
   IF NOT FOUND THEN v_old_points := 0; END IF;
 
   IF p_place = 1 THEN
@@ -1600,9 +1901,9 @@ BEGIN
     v_add_t := 1;
   END IF;
 
-  INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
-  VALUES (p_group_id, p_game_id, p_target_user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
-  ON CONFLICT (group_id, game_id, user_id)
+  INSERT INTO public.scores (group_id, season_number, game_id, user_id, wins, seconds, thirds, points, updated_at)
+  VALUES (p_group_id, v_season, p_game_id, p_target_user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
+  ON CONFLICT (group_id, season_number, game_id, user_id)
   DO UPDATE SET
     wins = public.scores.wins + v_add_w,
     seconds = public.scores.seconds + v_add_s,
@@ -1623,9 +1924,14 @@ BEGIN
     );
   END IF;
 
+  IF p_place = 1 THEN
+    PERFORM public._ls_check_and_award_daily_sweep(v_actor, p_group_id, v_season, v_target, p_game_id);
+  END IF;
+
   RETURN jsonb_build_object(
     'id', v_score.id,
     'groupId', v_score.group_id,
+    'seasonNumber', v_score.season_number,
     'gameId', v_score.game_id,
     'userId', v_score.user_id,
     'wins', v_score.wins,
@@ -1651,6 +1957,7 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
   v_game public.games;
   v_target public.users;
   v_score public.scores;
@@ -1669,8 +1976,6 @@ BEGIN
     RAISE EXCEPTION 'Seleziona almeno un piazzamento sul podio.';
   END IF;
 
-  -- Regola del parimerito denso ("dense rank"):
-  -- tutti i giocatori a parimerito valgono una sola posizione (es. più 1°, più 2° e più 3° nello stesso giorno)
   FOR v_rec IN
     WITH dedup AS (
       SELECT DISTINCT ON ((elem->>'userId')::UUID)
@@ -1715,12 +2020,15 @@ BEGIN
     IF v_earned > 0 THEN
       SELECT COALESCE(points, 0) INTO v_old_points
       FROM public.scores
-      WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = v_rec.user_id;
+      WHERE group_id = p_group_id
+        AND season_number = v_season
+        AND game_id = p_game_id
+        AND user_id = v_rec.user_id;
       IF NOT FOUND THEN v_old_points := 0; END IF;
 
-      INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
-      VALUES (p_group_id, p_game_id, v_rec.user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
-      ON CONFLICT (group_id, game_id, user_id)
+      INSERT INTO public.scores (group_id, season_number, game_id, user_id, wins, seconds, thirds, points, updated_at)
+      VALUES (p_group_id, v_season, p_game_id, v_rec.user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
+      ON CONFLICT (group_id, season_number, game_id, user_id)
       DO UPDATE SET
         wins = public.scores.wins + v_add_w,
         seconds = public.scores.seconds + v_add_s,
@@ -1740,6 +2048,10 @@ BEGIN
           'score_notice'
         );
       END IF;
+
+      IF v_effective_rank = 1 THEN
+        PERFORM public._ls_check_and_award_daily_sweep(v_actor, p_group_id, v_season, v_target, p_game_id);
+      END IF;
     END IF;
   END LOOP;
 
@@ -1749,6 +2061,7 @@ BEGIN
         jsonb_build_object(
           'id', s.id,
           'groupId', s.group_id,
+          'seasonNumber', s.season_number,
           'gameId', s.game_id,
           'userId', s.user_id,
           'wins', s.wins,
@@ -1761,7 +2074,7 @@ BEGIN
       '[]'::jsonb
     )
     FROM public.scores s
-    WHERE s.group_id = p_group_id AND s.game_id = p_game_id
+    WHERE s.group_id = p_group_id AND s.season_number = v_season AND s.game_id = p_game_id
   );
 END;
 $$;
@@ -1781,6 +2094,8 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
+  v_today DATE := (NOW() AT TIME ZONE 'Europe/Rome')::DATE;
   v_game public.games;
   v_target public.users;
   v_score public.scores;
@@ -1804,12 +2119,15 @@ BEGIN
 
   SELECT COALESCE(points, 0) INTO v_old_points
   FROM public.scores
-  WHERE group_id = p_group_id AND game_id = p_game_id AND user_id = p_target_user_id;
+  WHERE group_id = p_group_id
+    AND season_number = v_season
+    AND game_id = p_game_id
+    AND user_id = p_target_user_id;
   IF NOT FOUND THEN v_old_points := 0; END IF;
 
-  INSERT INTO public.scores (group_id, game_id, user_id, wins, seconds, thirds, points, updated_at)
-  VALUES (p_group_id, p_game_id, p_target_user_id, 0, 0, 0, p_points, NOW())
-  ON CONFLICT (group_id, game_id, user_id)
+  INSERT INTO public.scores (group_id, season_number, game_id, user_id, wins, seconds, thirds, points, updated_at)
+  VALUES (p_group_id, v_season, p_game_id, p_target_user_id, 0, 0, 0, p_points, NOW())
+  ON CONFLICT (group_id, season_number, game_id, user_id)
   DO UPDATE SET
     wins = CASE WHEN p_points = 0 THEN 0 ELSE public.scores.wins END,
     seconds = CASE WHEN p_points = 0 THEN 0 ELSE public.scores.seconds END,
@@ -1817,6 +2135,15 @@ BEGIN
     points = p_points,
     updated_at = NOW()
   RETURNING * INTO v_score;
+
+  IF p_points = 0 THEN
+    DELETE FROM public.daily_first_places
+    WHERE group_id = p_group_id
+      AND season_number = v_season
+      AND day_date = v_today
+      AND game_id = p_game_id
+      AND user_id = p_target_user_id;
+  END IF;
 
   IF v_old_points <> v_score.points THEN
     INSERT INTO public.chat_messages (group_id, user_id, message, kind)
@@ -1833,6 +2160,7 @@ BEGIN
   RETURN jsonb_build_object(
     'id', v_score.id,
     'groupId', v_score.group_id,
+    'seasonNumber', v_score.season_number,
     'gameId', v_score.game_id,
     'userId', v_score.user_id,
     'wins', v_score.wins,
@@ -1859,6 +2187,7 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
   v_emoji TEXT := trim(COALESCE(p_emoji, ''));
   v_existing UUID;
   v_added BOOLEAN := FALSE;
@@ -1870,6 +2199,7 @@ BEGIN
   SELECT id INTO v_existing
   FROM public.score_reactions
   WHERE group_id = p_group_id
+    AND season_number = v_season
     AND game_id = p_game_id
     AND target_user_id = p_target_user_id
     AND user_id = v_actor.id
@@ -1878,8 +2208,8 @@ BEGIN
   IF FOUND THEN
     DELETE FROM public.score_reactions WHERE id = v_existing;
   ELSE
-    INSERT INTO public.score_reactions (group_id, game_id, target_user_id, user_id, emoji)
-    VALUES (p_group_id, p_game_id, p_target_user_id, v_actor.id, v_emoji);
+    INSERT INTO public.score_reactions (group_id, season_number, game_id, target_user_id, user_id, emoji)
+    VALUES (p_group_id, v_season, p_game_id, p_target_user_id, v_actor.id, v_emoji);
     v_added := TRUE;
   END IF;
 
@@ -1902,16 +2232,18 @@ AS $$
 DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_group_member(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
   v_msg TEXT := public._ls_sanitize_text(p_message, 400);
   v_comment public.score_comments;
 BEGIN
-  INSERT INTO public.score_comments (group_id, game_id, target_user_id, user_id, message)
-  VALUES (p_group_id, p_game_id, p_target_user_id, v_actor.id, v_msg)
+  INSERT INTO public.score_comments (group_id, season_number, game_id, target_user_id, user_id, message)
+  VALUES (p_group_id, v_season, p_game_id, p_target_user_id, v_actor.id, v_msg)
   RETURNING * INTO v_comment;
 
   RETURN jsonb_build_object(
     'id', v_comment.id,
     'groupId', v_comment.group_id,
+    'seasonNumber', v_comment.season_number,
     'gameId', v_comment.game_id,
     'targetUserId', v_comment.target_user_id,
     'userId', v_comment.user_id,
@@ -1922,10 +2254,13 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.ls_send_chat_message(TEXT, UUID, TEXT);
+
 CREATE OR REPLACE FUNCTION public.ls_send_chat_message(
   p_token TEXT,
   p_group_id UUID,
-  p_message TEXT
+  p_message TEXT,
+  p_as_notice BOOLEAN DEFAULT FALSE
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1938,8 +2273,17 @@ DECLARE
   v_msg TEXT := public._ls_sanitize_text(p_message, 1000);
   v_row public.chat_messages;
 BEGIN
+  IF COALESCE(p_as_notice, FALSE) = TRUE AND v_group.created_by <> v_actor.id THEN
+    RAISE EXCEPTION 'Solo il creatore del gruppo può inviare messaggi di avviso in chat.';
+  END IF;
+
   INSERT INTO public.chat_messages (group_id, user_id, message, kind)
-  VALUES (p_group_id, v_actor.id, v_msg, 'text')
+  VALUES (
+    p_group_id,
+    v_actor.id,
+    v_msg,
+    CASE WHEN COALESCE(p_as_notice, FALSE) = TRUE THEN 'group_notice' ELSE 'text' END
+  )
   RETURNING * INTO v_row;
 
   RETURN jsonb_build_object(
@@ -2046,6 +2390,8 @@ GRANT EXECUTE ON FUNCTION public.ls_me(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_admin_create_user(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_lookup_user(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_search_users(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_list_seasons(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_end_season(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_games(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_create_game(TEXT, TEXT, INTEGER, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_groups(TEXT) TO anon, authenticated;
@@ -2058,7 +2404,7 @@ GRANT EXECUTE ON FUNCTION public.ls_list_my_invitations(TEXT) TO anon, authentic
 GRANT EXECUTE ON FUNCTION public.ls_respond_group_invitation(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_remove_group_member(TEXT, UUID, UUID) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_leave_group(TEXT, UUID) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ls_get_group_snapshot(TEXT, UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_get_group_snapshot(TEXT, UUID, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_request_score_edit(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_respond_score_request(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_award_placement(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
@@ -2066,7 +2412,7 @@ GRANT EXECUTE ON FUNCTION public.ls_award_batch_placements(TEXT, UUID, UUID, JSO
 GRANT EXECUTE ON FUNCTION public.ls_set_score_manual(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_toggle_reaction(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_add_comment(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.ls_send_chat_message(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_send_chat_message(TEXT, UUID, TEXT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_edit_chat_message(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_delete_chat_message(TEXT, UUID, UUID) TO anon, authenticated;
 
@@ -2076,9 +2422,11 @@ GRANT EXECUTE ON FUNCTION public.ls_delete_chat_message(TEXT, UUID, UUID) TO ano
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.seasons; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.games; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.groups; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.scores; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.daily_sweep_bonuses; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_reactions; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_comments; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.chat_messages; EXCEPTION WHEN duplicate_object THEN NULL; END;

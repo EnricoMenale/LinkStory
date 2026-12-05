@@ -133,6 +133,14 @@ export function localizeSystemChatMessage(
   if (lang !== 'en') return rawMessage;
 
   if (kind === 'score_notice') {
+    const sweepMatch = rawMessage.match(
+      /^🌟 Bonus En Plein!\s+(.+?)\s+è arrivato 1° in tutti i giochi di oggi e riceve \+(\d+) punti bonus!$/
+    );
+    if (sweepMatch) {
+      const [, targetName, bonusPts] = sweepMatch;
+      return `🌟 Clean Sweep Bonus! ${targetName} finished 1st in all games today and earned +${bonusPts} bonus points!`;
+    }
+
     const match = rawMessage.match(
       /^(@\S+)\s+ha modificato il punteggio di\s+(.+?)\s+\((.+?)\)\s+da\s+(\d+)\s+a\s+(\d+)$/
     );

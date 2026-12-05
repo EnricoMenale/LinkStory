@@ -14,6 +14,7 @@ import type {
   RegisterInput,
   ScoreComment,
   ScoreEntry,
+  Season,
   User,
 } from '../types/models';
 import type { LinkStoryRepository } from './types';
@@ -82,6 +83,14 @@ export class SupabaseRepository implements LinkStoryRepository {
       p_token: token,
       p_query: query,
     });
+  }
+
+  async listSeasons(token: string): Promise<Season[]> {
+    return this.rpc<Season[]>('ls_list_seasons', { p_token: token });
+  }
+
+  async endCurrentSeason(token: string): Promise<Season> {
+    return this.rpc<Season>('ls_end_season', { p_token: token });
   }
 
   async listGames(token: string): Promise<Game[]> {
@@ -195,10 +204,15 @@ export class SupabaseRepository implements LinkStoryRepository {
     });
   }
 
-  async getGroupSnapshot(token: string, groupId: string): Promise<GroupSnapshot> {
+  async getGroupSnapshot(
+    token: string,
+    groupId: string,
+    seasonNumber?: number
+  ): Promise<GroupSnapshot> {
     return this.rpc<GroupSnapshot>('ls_get_group_snapshot', {
       p_token: token,
       p_group_id: groupId,
+      p_season_number: seasonNumber ?? null,
     });
   }
 
@@ -309,12 +323,14 @@ export class SupabaseRepository implements LinkStoryRepository {
   async sendChatMessage(
     token: string,
     groupId: string,
-    message: string
+    message: string,
+    asNotice = false
   ): Promise<ChatMessage> {
     return this.rpc<ChatMessage>('ls_send_chat_message', {
       p_token: token,
       p_group_id: groupId,
       p_message: message,
+      p_as_notice: asNotice,
     });
   }
 
@@ -348,6 +364,16 @@ export class SupabaseRepository implements LinkStoryRepository {
     const channelName = `linkstory-live-${groupId ?? 'global'}`;
     const channel = this.client
       .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'seasons' },
+        () => onChange()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'daily_sweep_bonuses' },
+        () => onChange()
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'games' },

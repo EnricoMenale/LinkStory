@@ -8,6 +8,7 @@ import {
   getDisplayName,
 } from '../src/lib/constants';
 import {
+  DAILY_SWEEP_BONUS_POINTS,
   getPointsForPlace,
   resolveDailyPlacementsWithTies,
 } from '../src/lib/scoring';
@@ -18,6 +19,7 @@ import {
 } from '../src/lib/validation';
 import type {
   AuthSession,
+  BonusScoreEntry,
   ChatMessage,
   CreateGameInput,
   CreateGroupInput,
@@ -34,6 +36,7 @@ import type {
   ScoreEditGrant,
   ScoreEntry,
   ScoreReaction,
+  Season,
   User,
 } from '../src/types/models';
 
@@ -68,14 +71,34 @@ interface StoredGroupInvitation {
   createdAt: string;
 }
 
+interface StoredDailyFirstPlace {
+  groupId: string;
+  seasonNumber: number;
+  dayKey: string;
+  gameId: string;
+  userId: string;
+}
+
+interface StoredDailySweepBonus {
+  groupId: string;
+  seasonNumber: number;
+  dayKey: string;
+  userId: string;
+  points: number;
+  createdAt: string;
+}
+
 export interface DatabaseSchema {
   version: number;
+  seasons: Season[];
   users: StoredUser[];
   sessions: StoredSession[];
   games: Game[];
   groups: StoredGroup[];
   invitations: StoredGroupInvitation[];
   scores: ScoreEntry[];
+  dailyFirstPlaces: StoredDailyFirstPlace[];
+  dailySweepBonuses: StoredDailySweepBonus[];
   reactions: ScoreReaction[];
   comments: ScoreComment[];
   messages: ChatMessage[];
@@ -120,13 +143,22 @@ export class LocalJsonStore {
     }));
 
     return {
-      version: 3,
+      version: 4,
+      seasons: [
+        {
+          number: 1,
+          status: 'active',
+          startedAt: now,
+        },
+      ],
       users: [adminUser],
       sessions: [],
       games: seededGames,
       groups: [],
       invitations: [],
       scores: [],
+      dailyFirstPlaces: [],
+      dailySweepBonuses: [],
       reactions: [],
       comments: [],
       messages: [],
@@ -146,6 +178,15 @@ export class LocalJsonStore {
         if (!parsed.games || parsed.games.length === 0) {
           parsed.games = this.createInitialSeed().games;
         }
+        if (!Array.isArray(parsed.seasons) || parsed.seasons.length === 0) {
+          parsed.seasons = [
+            {
+              number: 1,
+              status: 'active',
+              startedAt: new Date().toISOString(),
+            },
+          ];
+        }
         parsed.sessions = parsed.sessions ?? [];
         parsed.groups = (parsed.groups ?? [])
           .filter((g) => Array.isArray(g.memberIds) && g.memberIds.length > 0)
@@ -162,9 +203,20 @@ export class LocalJsonStore {
             };
           });
         parsed.invitations = parsed.invitations ?? [];
-        parsed.scores = parsed.scores ?? [];
-        parsed.reactions = parsed.reactions ?? [];
-        parsed.comments = parsed.comments ?? [];
+        parsed.scores = (parsed.scores ?? []).map((s) => ({
+          ...s,
+          seasonNumber: s.seasonNumber ?? 1,
+        }));
+        parsed.dailyFirstPlaces = parsed.dailyFirstPlaces ?? [];
+        parsed.dailySweepBonuses = parsed.dailySweepBonuses ?? [];
+        parsed.reactions = (parsed.reactions ?? []).map((r) => ({
+          ...r,
+          seasonNumber: r.seasonNumber ?? 1,
+        }));
+        parsed.comments = (parsed.comments ?? []).map((c) => ({
+          ...c,
+          seasonNumber: c.seasonNumber ?? 1,
+        }));
         parsed.messages = parsed.messages ?? [];
         parsed.scoreGrants = parsed.scoreGrants ?? [];
         return parsed;
@@ -441,7 +493,44 @@ export class LocalJsonStore {
       .map((u) => this.toPublicUser(u));
   }
 
-  // ==================== GAMES (SYSTEM ADMIN ONLY FOR CREATE) ====================
+  // ==================== SEASONS & GAMES ====================
+
+  public listSeasons(): Season[] {
+    return [...this.db.seasons].sort((a, b) => a.number - b.number);
+  }
+
+  public getCurrentSeason(): Season {
+    const active = this.db.seasons.find((s) => s.status === 'active');
+    if (active) return { ...active };
+    const sorted = this.listSeasons();
+    return sorted[sorted.length - 1];
+  }
+
+  public endCurrentSeason(actor: User): Season {
+    this.requireSystemAdmin(actor);
+    const now = new Date().toISOString();
+    const active = this.db.seasons.find((s) => s.status === 'active');
+    const currentNum = active
+      ? active.number
+      : this.db.seasons.reduce((m, s) => Math.max(m, s.number), 1);
+
+    for (const s of this.db.seasons) {
+      if (s.status === 'active') {
+        s.status = 'completed';
+        s.endedAt = now;
+      }
+    }
+
+    const nextSeason: Season = {
+      number: currentNum + 1,
+      status: 'active',
+      startedAt: now,
+    };
+    this.db.seasons.push(nextSeason);
+    this.db.scoreGrants = [];
+    this.persist();
+    return { ...nextSeason };
+  }
 
   public listGames(): Game[] {
     return [...this.db.games].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -786,6 +875,12 @@ export class LocalJsonStore {
     this.db.scores = this.db.scores.filter(
       (s) => !(s.groupId === groupId && s.userId === targetUserId)
     );
+    this.db.dailyFirstPlaces = this.db.dailyFirstPlaces.filter(
+      (d) => !(d.groupId === groupId && d.userId === targetUserId)
+    );
+    this.db.dailySweepBonuses = this.db.dailySweepBonuses.filter(
+      (b) => !(b.groupId === groupId && b.userId === targetUserId)
+    );
     this.db.scoreGrants = this.db.scoreGrants.filter(
       (g) => !(g.groupId === groupId && g.userId === targetUserId)
     );
@@ -816,6 +911,12 @@ export class LocalJsonStore {
       this.db.groups = this.db.groups.filter((g) => g.id !== groupId);
       this.db.invitations = this.db.invitations.filter((i) => i.groupId !== groupId);
       this.db.scores = this.db.scores.filter((s) => s.groupId !== groupId);
+      this.db.dailyFirstPlaces = this.db.dailyFirstPlaces.filter(
+        (d) => d.groupId !== groupId
+      );
+      this.db.dailySweepBonuses = this.db.dailySweepBonuses.filter(
+        (b) => b.groupId !== groupId
+      );
       this.db.reactions = this.db.reactions.filter((r) => r.groupId !== groupId);
       this.db.comments = this.db.comments.filter((c) => c.groupId !== groupId);
       this.db.messages = this.db.messages.filter((m) => m.groupId !== groupId);
@@ -841,11 +942,25 @@ export class LocalJsonStore {
     };
   }
 
-  public getGroupSnapshot(actor: User, groupId: string): GroupSnapshot {
+  public getGroupSnapshot(
+    actor: User,
+    groupId: string,
+    requestedSeasonNumber?: number
+  ): GroupSnapshot {
     const group = this.requireGroupMember(actor, groupId);
     const hydrated = this.hydrateGroup(group);
     const nowMs = Date.now();
-    const activeGrants = this.getActiveGrantsForGroup(groupId, nowMs);
+    const currentSeasonNumber = this.getCurrentSeason().number;
+    const targetSeason =
+      requestedSeasonNumber &&
+      this.db.seasons.some((s) => s.number === requestedSeasonNumber)
+        ? requestedSeasonNumber
+        : currentSeasonNumber;
+
+    const activeGrants =
+      targetSeason === currentSeasonNumber
+        ? this.getActiveGrantsForGroup(groupId, nowMs)
+        : [];
 
     const pendingGroupInvitations = this.isGroupAdmin(group, actor.id)
       ? this.db.invitations
@@ -855,16 +970,44 @@ export class LocalJsonStore {
           .filter((i): i is GroupInvitation => Boolean(i))
       : [];
 
+    const bonusMap = new Map<string, BonusScoreEntry>();
+    for (const b of this.db.dailySweepBonuses) {
+      if (b.groupId === groupId && b.seasonNumber === targetSeason) {
+        const prev = bonusMap.get(b.userId);
+        if (prev) {
+          prev.sweepsCount += 1;
+          prev.bonusPoints += b.points;
+        } else {
+          bonusMap.set(b.userId, {
+            groupId,
+            seasonNumber: targetSeason,
+            userId: b.userId,
+            sweepsCount: 1,
+            bonusPoints: b.points,
+          });
+        }
+      }
+    }
+
     return {
       group: hydrated,
+      seasonNumber: targetSeason,
+      currentSeasonNumber,
       scores: this.db.scores
-        .filter((s) => s.groupId === groupId)
+        .filter(
+          (s) => s.groupId === groupId && (s.seasonNumber ?? 1) === targetSeason
+        )
         .map((s) => ({ ...s })),
+      bonusScores: Array.from(bonusMap.values()),
       reactions: this.db.reactions
-        .filter((r) => r.groupId === groupId)
+        .filter(
+          (r) => r.groupId === groupId && (r.seasonNumber ?? 1) === targetSeason
+        )
         .map((r) => ({ ...r })),
       comments: this.db.comments
-        .filter((c) => c.groupId === groupId)
+        .filter(
+          (c) => c.groupId === groupId && (c.seasonNumber ?? 1) === targetSeason
+        )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .map((c) => ({ ...c })),
       messages: this.db.messages
@@ -1032,6 +1175,91 @@ export class LocalJsonStore {
     });
   }
 
+  private getDayKey(isoOrDate: string | Date): string {
+    const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Rome',
+    }).format(d);
+  }
+
+  private checkAndAwardDailySweepBonus(
+    actor: User,
+    groupId: string,
+    seasonNumber: number,
+    targetUser: User,
+    gameId: string,
+    now: string
+  ): void {
+    const totalGamesCount = this.db.games.length;
+    if (totalGamesCount <= 0) return;
+
+    const dayKey = this.getDayKey(now);
+    const alreadyLogged = this.db.dailyFirstPlaces.some(
+      (d) =>
+        d.groupId === groupId &&
+        d.seasonNumber === seasonNumber &&
+        d.dayKey === dayKey &&
+        d.gameId === gameId &&
+        d.userId === targetUser.id
+    );
+    if (!alreadyLogged) {
+      this.db.dailyFirstPlaces.push({
+        groupId,
+        seasonNumber,
+        dayKey,
+        gameId,
+        userId: targetUser.id,
+      });
+    }
+
+    const alreadyBonusAwarded = this.db.dailySweepBonuses.some(
+      (b) =>
+        b.groupId === groupId &&
+        b.seasonNumber === seasonNumber &&
+        b.dayKey === dayKey &&
+        b.userId === targetUser.id
+    );
+    if (alreadyBonusAwarded) return;
+
+    const validGameIds = new Set(this.db.games.map((g) => g.id));
+    const wonGamesToday = new Set(
+      this.db.dailyFirstPlaces
+        .filter(
+          (d) =>
+            d.groupId === groupId &&
+            d.seasonNumber === seasonNumber &&
+            d.dayKey === dayKey &&
+            d.userId === targetUser.id &&
+            validGameIds.has(d.gameId)
+        )
+        .map((d) => d.gameId)
+    );
+
+    if (wonGamesToday.size >= totalGamesCount) {
+      this.db.dailySweepBonuses.push({
+        groupId,
+        seasonNumber,
+        dayKey,
+        userId: targetUser.id,
+        points: DAILY_SWEEP_BONUS_POINTS,
+        createdAt: now,
+      });
+
+      this.db.messages.push({
+        id: crypto.randomUUID(),
+        groupId,
+        userId: actor.id,
+        username: actor.username,
+        userFullName: getDisplayName(actor),
+        message: `🌟 Bonus En Plein! ${getDisplayName(
+          targetUser
+        )} è arrivato 1° in tutti i giochi di oggi e riceve +${DAILY_SWEEP_BONUS_POINTS} punti bonus!`,
+        createdAt: now,
+        kind: 'score_notice',
+      });
+    }
+  }
+
   private applyPlacementToUser(
     actor: User,
     groupId: string,
@@ -1043,9 +1271,12 @@ export class LocalJsonStore {
     const earned = getPointsForPlace(effectiveRank, game.pointsPerWin);
     if (earned <= 0) return null;
 
+    const currentSeasonNumber = this.getCurrentSeason().number;
+
     let entry = this.db.scores.find(
       (s) =>
         s.groupId === groupId &&
+        (s.seasonNumber ?? 1) === currentSeasonNumber &&
         s.gameId === game.id &&
         s.userId === targetUser.id
     );
@@ -1059,6 +1290,7 @@ export class LocalJsonStore {
       entry = {
         id: crypto.randomUUID(),
         groupId,
+        seasonNumber: currentSeasonNumber,
         gameId: game.id,
         userId: targetUser.id,
         wins: addFirst,
@@ -1069,6 +1301,7 @@ export class LocalJsonStore {
       };
       this.db.scores.push(entry);
     } else {
+      entry.seasonNumber = currentSeasonNumber;
       entry.wins = (entry.wins ?? 0) + addFirst;
       entry.seconds = (entry.seconds ?? 0) + addSecond;
       entry.thirds = (entry.thirds ?? 0) + addThird;
@@ -1085,6 +1318,17 @@ export class LocalJsonStore {
       entry.points,
       now
     );
+
+    if (effectiveRank === 1) {
+      this.checkAndAwardDailySweepBonus(
+        actor,
+        groupId,
+        currentSeasonNumber,
+        targetUser,
+        game.id,
+        now
+      );
+    }
 
     return { ...entry };
   }
@@ -1212,8 +1456,13 @@ export class LocalJsonStore {
       throw new AppError('Giocatore non presente nel gruppo selezionato.', 404);
     }
 
+    const currentSeasonNumber = this.getCurrentSeason().number;
     let entry = this.db.scores.find(
-      (s) => s.groupId === groupId && s.gameId === gameId && s.userId === targetUserId
+      (s) =>
+        s.groupId === groupId &&
+        (s.seasonNumber ?? 1) === currentSeasonNumber &&
+        s.gameId === gameId &&
+        s.userId === targetUserId
     );
     const oldPoints = entry ? entry.points : 0;
     const now = new Date().toISOString();
@@ -1222,6 +1471,7 @@ export class LocalJsonStore {
       entry = {
         id: crypto.randomUUID(),
         groupId,
+        seasonNumber: currentSeasonNumber,
         gameId,
         userId: targetUserId,
         wins: 0,
@@ -1232,11 +1482,23 @@ export class LocalJsonStore {
       };
       this.db.scores.push(entry);
     } else {
+      entry.seasonNumber = currentSeasonNumber;
       entry.points = points;
       if (points === 0) {
         entry.wins = 0;
         entry.seconds = 0;
         entry.thirds = 0;
+        const dayKey = this.getDayKey(now);
+        this.db.dailyFirstPlaces = this.db.dailyFirstPlaces.filter(
+          (d) =>
+            !(
+              d.groupId === groupId &&
+              d.seasonNumber === currentSeasonNumber &&
+              d.dayKey === dayKey &&
+              d.gameId === gameId &&
+              d.userId === targetUserId
+            )
+        );
       }
       entry.updatedAt = now;
     }
@@ -1273,9 +1535,11 @@ export class LocalJsonStore {
       throw new AppError('Reazione emoji non valida.', 400);
     }
 
+    const currentSeasonNumber = this.getCurrentSeason().number;
     const existingIndex = this.db.reactions.findIndex(
       (r) =>
         r.groupId === groupId &&
+        (r.seasonNumber ?? 1) === currentSeasonNumber &&
         r.gameId === gameId &&
         r.targetUserId === targetUserId &&
         r.userId === actor.id &&
@@ -1289,6 +1553,7 @@ export class LocalJsonStore {
       this.db.reactions.push({
         id: crypto.randomUUID(),
         groupId,
+        seasonNumber: currentSeasonNumber,
         gameId,
         targetUserId,
         userId: actor.id,
@@ -1302,7 +1567,10 @@ export class LocalJsonStore {
     this.persist();
     return {
       added,
-      reactions: this.db.reactions.filter((r) => r.groupId === groupId),
+      reactions: this.db.reactions.filter(
+        (r) =>
+          r.groupId === groupId && (r.seasonNumber ?? 1) === currentSeasonNumber
+      ),
     };
   }
 
@@ -1322,9 +1590,11 @@ export class LocalJsonStore {
       throw new AppError(sanitized.error ?? 'Commento non valido.', 400);
     }
 
+    const currentSeasonNumber = this.getCurrentSeason().number;
     const comment: ScoreComment = {
       id: crypto.randomUUID(),
       groupId,
+      seasonNumber: currentSeasonNumber,
       gameId,
       targetUserId,
       userId: actor.id,
@@ -1343,9 +1613,16 @@ export class LocalJsonStore {
   public sendChatMessage(
     actor: User,
     groupId: string,
-    rawMessage: string
+    rawMessage: string,
+    asNotice = false
   ): ChatMessage {
-    this.requireGroupMember(actor, groupId);
+    const group = this.requireGroupMember(actor, groupId);
+    if (asNotice && group.createdBy !== actor.id) {
+      throw new AppError(
+        'Solo il creatore del gruppo può inviare messaggi di avviso in chat.',
+        403
+      );
+    }
     const sanitized = sanitizePlainText(rawMessage, 1000);
     if (!sanitized.valid || !sanitized.text) {
       throw new AppError(sanitized.error ?? 'Messaggio non valido.', 400);
@@ -1359,7 +1636,7 @@ export class LocalJsonStore {
       userFullName: getDisplayName(actor),
       message: sanitized.text,
       createdAt: new Date().toISOString(),
-      kind: 'text',
+      kind: asNotice ? 'group_notice' : 'text',
     };
 
     this.db.messages.push(message);

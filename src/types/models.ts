@@ -32,9 +32,17 @@ export interface Group {
   members: User[];
 }
 
+export interface Season {
+  number: number;
+  status: 'active' | 'completed';
+  startedAt: string;
+  endedAt?: string;
+}
+
 export interface ScoreEntry {
   id: string;
   groupId: string;
+  seasonNumber?: number;
   gameId: string;
   userId: string;
   wins: number;
@@ -44,9 +52,18 @@ export interface ScoreEntry {
   updatedAt: string;
 }
 
+export interface BonusScoreEntry {
+  groupId: string;
+  seasonNumber: number;
+  userId: string;
+  sweepsCount: number;
+  bonusPoints: number;
+}
+
 export interface ScoreReaction {
   id: string;
   groupId: string;
+  seasonNumber?: number;
   /** Game UUID or 'overall' for Classifica Generale */
   gameId: string;
   targetUserId: string;
@@ -59,6 +76,7 @@ export interface ScoreReaction {
 export interface ScoreComment {
   id: string;
   groupId: string;
+  seasonNumber?: number;
   /** Game UUID or 'overall' for Classifica Generale */
   gameId: string;
   targetUserId: string;
@@ -68,7 +86,11 @@ export interface ScoreComment {
   createdAt: string;
 }
 
-export type ChatMessageKind = 'text' | 'score_request' | 'score_notice';
+export type ChatMessageKind =
+  | 'text'
+  | 'score_request'
+  | 'score_notice'
+  | 'group_notice';
 export type ScoreRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
 
 export interface ChatMessage {
@@ -115,7 +137,10 @@ export interface AuthSession {
 
 export interface GroupSnapshot {
   group: Group;
+  seasonNumber: number;
+  currentSeasonNumber: number;
   scores: ScoreEntry[];
+  bonusScores: BonusScoreEntry[];
   reactions: ScoreReaction[];
   comments: ScoreComment[];
   messages: ChatMessage[];
@@ -127,6 +152,7 @@ export interface LeaderboardRow {
   user: User;
   fullName: string;
   points: number;
+  bonusPoints: number;
   wins: number;
   seconds: number;
   thirds: number;

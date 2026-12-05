@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Modal } from './Modal';
+import { ConfirmModal } from './ConfirmModal';
 import { QUEENS_PALETTE, getDisplayName, isGroupAdminUser } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
 import {
@@ -789,11 +790,17 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
   const [suggestions, setSuggestions] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: 'promote'; user: User }
+    | { type: 'remove'; user: User }
+    | null
+  >(null);
 
   useEffect(() => {
     if (group && open) {
       setGroupNameInput(group.name);
       setError(null);
+      setConfirmAction(null);
     }
   }, [group?.id, group?.name, open]);
 
@@ -835,6 +842,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     setBusyId(`promote-${targetUserId}`);
     try {
       await onPromoteAdmin(group.id, targetUserId);
+      setConfirmAction(null);
     } catch (err) {
       setError(
         err instanceof Error
@@ -934,6 +942,7 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
     setBusyId(targetUserId);
     try {
       await onRemoveMember(group.id, targetUserId);
+      setConfirmAction(null);
     } catch (err) {
       setError(
         err instanceof Error
@@ -1164,7 +1173,9 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                         <button
                           type="button"
                           disabled={busyId === `promote-${member.id}`}
-                          onClick={() => void handlePromote(member.id)}
+                          onClick={() =>
+                            setConfirmAction({ type: 'promote', user: member })
+                          }
                           className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
                           title={tr(
                             `Nomina ${getDisplayName(member)} amministratore del gruppo`,
@@ -1179,7 +1190,9 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
                         <button
                           type="button"
                           disabled={busyId === member.id}
-                          onClick={() => void handleRemove(member.id)}
+                          onClick={() =>
+                            setConfirmAction({ type: 'remove', user: member })
+                          }
                           className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/40 bg-queens-coralSoft px-2.5 py-1 text-xs font-semibold text-queens-coralDeep transition hover:bg-queens-coral/25 disabled:opacity-50"
                           title={tr(
                             `Rimuovi ${getDisplayName(member)} dal gruppo`,
@@ -1208,6 +1221,57 @@ export const ManageGroupMembersModal: React.FC<ManageGroupMembersModalProps> = (
           </button>
         </div>
       </div>
+
+      {/* Conferma per azioni critiche sul gruppo (Nomina Admin / Rimuovi partecipante) */}
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={
+          confirmAction?.type === 'promote'
+            ? tr('Conferma nomina Admin', 'Confirm Admin Promotion')
+            : tr('Conferma rimozione partecipante', 'Confirm Member Removal')
+        }
+        tone={confirmAction?.type === 'promote' ? 'warning' : 'danger'}
+        loading={
+          confirmAction?.type === 'promote'
+            ? busyId === `promote-${confirmAction.user.id}`
+            : busyId === confirmAction?.user.id
+        }
+        confirmLabel={
+          confirmAction?.type === 'promote'
+            ? tr('Conferma nomina', 'Confirm promotion')
+            : tr('Conferma rimozione', 'Confirm removal')
+        }
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          if (confirmAction.type === 'promote') {
+            await handlePromote(confirmAction.user.id);
+          } else {
+            await handleRemove(confirmAction.user.id);
+          }
+        }}
+        message={
+          confirmAction?.type === 'promote' ? (
+            <p>
+              {tr('Sei sicuro di voler nominare ', 'Are you sure you want to promote ')}
+              <strong>{getDisplayName(confirmAction.user)}</strong>
+              {tr(
+                ' amministratore del gruppo? Potrà gestire punteggi, inviti e membri.',
+                ' to group admin? They will be able to manage scores, invites, and members.'
+              )}
+            </p>
+          ) : confirmAction?.type === 'remove' ? (
+            <p>
+              {tr('Sei sicuro di voler rimuovere ', 'Are you sure you want to remove ')}
+              <strong>{getDisplayName(confirmAction.user)}</strong>
+              {tr(
+                ' dal gruppo? I suoi punteggi in questo gruppo verranno rimossi.',
+                ' from the group? Their scores in this group will be removed.'
+              )}
+            </p>
+          ) : null
+        }
+      />
     </Modal>
   );
 };

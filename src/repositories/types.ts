@@ -13,6 +13,7 @@ import type {
   RegisterInput,
   ScoreComment,
   ScoreEntry,
+  Season,
   User,
 } from '../types/models';
 
@@ -30,7 +31,9 @@ export interface LinkStoryRepository {
   lookupUserByUsername(token: string, username: string): Promise<User | null>;
   searchUsers(token: string, query: string): Promise<User[]>;
 
-  // Games
+  // Seasons & Games
+  listSeasons(token: string): Promise<Season[]>;
+  endCurrentSeason(token: string): Promise<Season>;
   listGames(token: string): Promise<Game[]>;
   createGame(token: string, input: CreateGameInput): Promise<Game>;
 
@@ -65,7 +68,11 @@ export interface LinkStoryRepository {
     targetUserId: string
   ): Promise<Group>;
   leaveGroup(token: string, groupId: string): Promise<void>;
-  getGroupSnapshot(token: string, groupId: string): Promise<GroupSnapshot>;
+  getGroupSnapshot(
+    token: string,
+    groupId: string,
+    seasonNumber?: number
+  ): Promise<GroupSnapshot>;
 
   // Score-edit requests in group chat
   requestScoreEditPermission(
@@ -118,11 +125,12 @@ export interface LinkStoryRepository {
     message: string
   ): Promise<ScoreComment>;
 
-  // Text-only Group Chat
+  // Text-only Group Chat & Creator Notices
   sendChatMessage(
     token: string,
     groupId: string,
-    message: string
+    message: string,
+    asNotice?: boolean
   ): Promise<ChatMessage>;
   editChatMessage(
     token: string,

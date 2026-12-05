@@ -14,7 +14,7 @@ All'inizializzazione del sistema viene creato automaticamente l'account Amminist
 ### Regole di Privacy e Visibilità
 * **Privacy totale sui gruppi:** l'account `Admin` **NON vede e NON può accedere** a nessun gruppo creato dagli utenti, né alle loro classifiche, podi o chat.
 * **Esclusione dalle classifiche:** l'account `Admin` non partecipa ai gruppi e non compare mai nei punteggi.
-* **Pulsanti esclusivi `Admin`:** i pulsanti **`+ Aggiungi Gioco`** e **`+ Aggiungi Utente`** sono visibili **esclusivamente** effettuando il login come `Admin` (sono completamente nascosti a tutti gli altri utenti e protetti anche lato server/database).
+* **Pulsanti esclusivi `Admin`:** i pulsanti **`+ Aggiungi Gioco`**, **`+ Aggiungi Utente`** e **`Termina Stagione`** sono visibili **esclusivamente** effettuando il login come `Admin` (sono completamente nascosti a tutti gli altri utenti e protetti anche lato server/database).
 * **Chi aggiorna i punteggi nei gruppi?** Poiché l'`Admin` di sistema non vede i gruppi, ogni gruppo è gestito in autonomia dai propri **Amministratori del gruppo** (il creatore più eventuali altri membri da lui nominati), i quali possono rinominare il gruppo, aggiornare direttamente i punteggi giornalieri oppure approvare in chat una richiesta temporanea (15 minuti) inviata da un membro non-amministratore.
 
 ---
@@ -47,6 +47,11 @@ Al primo avvio sono già attivi per tutti i gruppi questi 5 giochi (0 pt dal 4°
 1. Clicca **`+ Aggiungi Utente`**.
 2. Inserisci **Nome**, **Cognome**, **Username** (inizia con lettera, almeno 3 lettere, nessuno spazio, univoco) e **Password** (minimo 6 caratteri).
 3. Clicca **`Crea utente`**. L'utente potrà accedere con quelle credenziali e ricevere inviti ai gruppi nella propria casella della posta tramite il suo username.
+
+### D. Gestione delle Stagioni (`Termina Stagione`)
+1. Il sistema parte dalla **Stagione 1**.
+2. Quando desideri chiudere la stagione corrente e far ripartire la competizione, accedi come `Admin` (`689951`) e clicca **`Termina Stagione`** (in alto o nel Pannello Amministratore), poi conferma nella finestra `"Sei sicuro di voler terminare la Stagione...?"`.
+3. Tutti i punteggi e i bonus della stagione appena conclusa restano archiviati in sola lettura nella tendina **Stagioni** accanto al nome di ogni utente (col vincitore celebrato nel banner), mentre per tutti i gruppi inizia subito la stagione successiva (`Stagione 2 (attuale)`, ecc.) da `0 pt`.
 
 ---
 

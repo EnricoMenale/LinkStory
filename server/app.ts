@@ -107,7 +107,24 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
-  // ==================== GAMES ====================
+  // ==================== SEASONS & GAMES ====================
+  app.get(
+    '/api/seasons',
+    wrap((req, res) => {
+      store.authenticateToken(extractBearerToken(req));
+      res.json({ seasons: store.listSeasons() });
+    })
+  );
+
+  app.post(
+    '/api/seasons/end',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const season = store.endCurrentSeason(actor);
+      res.json({ season, seasons: store.listSeasons() });
+    })
+  );
+
   app.get(
     '/api/games',
     wrap((req, res) => {
@@ -260,7 +277,16 @@ export function createServerApp(store = new LocalJsonStore()) {
     '/api/groups/:groupId/snapshot',
     wrap((req, res) => {
       const actor = store.authenticateToken(extractBearerToken(req));
-      const snapshot = store.getGroupSnapshot(actor, String(req.params.groupId));
+      const rawSeason = req.query.season ? Number(req.query.season) : undefined;
+      const seasonNumber =
+        rawSeason && Number.isInteger(rawSeason) && rawSeason >= 1
+          ? rawSeason
+          : undefined;
+      const snapshot = store.getGroupSnapshot(
+        actor,
+        String(req.params.groupId),
+        seasonNumber
+      );
       res.json(snapshot);
     })
   );
@@ -395,7 +421,8 @@ export function createServerApp(store = new LocalJsonStore()) {
       const message = store.sendChatMessage(
         actor,
         String(req.params.groupId),
-        String(req.body?.message ?? '')
+        String(req.body?.message ?? ''),
+        Boolean(req.body?.asNotice)
       );
       res.status(201).json({ message });
     })

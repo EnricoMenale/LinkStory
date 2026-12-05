@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Trophy } from 'lucide-react';
 import { usePreferences, type Language } from '../lib/preferences';
 import type { LeaderboardRow } from '../types/models';
 
 interface LeaderCongratsBannerProps {
   rows: LeaderboardRow[];
   sectionLabel: string;
+  seasonNumber?: number;
+  isPastSeason?: boolean;
 }
 
 function formatNamesList(names: string[], lang: Language): string {
@@ -19,6 +21,8 @@ function formatNamesList(names: string[], lang: Language): string {
 export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
   rows,
   sectionLabel,
+  seasonNumber = 1,
+  isPastSeason = false,
 }) => {
   const { lang, tr } = usePreferences();
   const [phraseIndex, setPhraseIndex] = useState<number>(0);
@@ -32,16 +36,62 @@ export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
   }, [rows]);
 
   const phrases = useMemo(() => {
+    // Modalità archivio stagione conclusa: complimenti al vincitore (o co-vincitori) di quella stagione!
+    if (isPastSeason) {
+      if (leaders.length === 0) {
+        return lang === 'en'
+          ? [
+              `📜 Season ${seasonNumber} Archive (${sectionLabel}): no points were recorded during this season.`,
+            ]
+          : [
+              `📜 Archivio Stagione ${seasonNumber} (${sectionLabel}): nessun punteggio registrato in questa stagione.`,
+            ];
+      }
+
+      const pts = leaders[0].points;
+      if (leaders.length === 1) {
+        const name = leaders[0].fullName;
+        return lang === 'en'
+          ? [
+              `🏆 Season ${seasonNumber} Champion in ${sectionLabel}: huge congratulations to ${name} (${pts} pt)!`,
+              `👑 Hall of Fame — Season ${seasonNumber}: ${name} conquered ${sectionLabel} with ${pts} pt!`,
+              `🌟 Official Season ${seasonNumber} Winner: hats off to ${name} for finishing #1 with ${pts} pt!`,
+              `🥇 Unforgettable triumph in Season ${seasonNumber}: ${name} sealed the victory at ${pts} pt!`,
+            ]
+          : [
+              `🏆 Vincitore della Stagione ${seasonNumber} in ${sectionLabel}: complimenti a ${name} (${pts} pt)!`,
+              `👑 Albo d'Oro — Stagione ${seasonNumber}: ${name} ha conquistato ${sectionLabel} con ${pts} pt!`,
+              `🌟 Campione ufficiale della Stagione ${seasonNumber}: onore a ${name}, primo classificato con ${pts} pt!`,
+              `🥇 Trionfo memorabile nella Stagione ${seasonNumber}: ${name} ha chiuso davanti a tutti a quota ${pts} pt!`,
+            ];
+      }
+
+      const joinedNames = formatNamesList(
+        leaders.map((l) => l.fullName),
+        lang
+      );
+      return lang === 'en'
+        ? [
+            `🏆 Season ${seasonNumber} Co-Champions in ${sectionLabel}: congratulations to ${joinedNames} (${pts} pt)!`,
+            `👑 Hall of Fame — Season ${seasonNumber}: ${joinedNames} shared the crown tied at ${pts} pt!`,
+          ]
+        : [
+            `🏆 Vincitori a parimerito della Stagione ${seasonNumber} in ${sectionLabel}: complimenti a ${joinedNames} (${pts} pt)!`,
+            `👑 Albo d'Oro — Stagione ${seasonNumber}: ${joinedNames} hanno condiviso il titolo a quota ${pts} pt!`,
+          ];
+    }
+
+    // Modalità stagione attuale in corso
     if (leaders.length === 0) {
       return lang === 'en'
         ? [
-            `🏁 The challenge in ${sectionLabel} is officially on: who will claim the top spot first?`,
+            `🏁 Season ${seasonNumber} in ${sectionLabel} is officially on: who will claim the top spot first?`,
             `🧩 Warm up your brain cells: the ${sectionLabel} throne is waiting for its first champion!`,
             `✨ Everyone is still at zero in ${sectionLabel}: win today's puzzle to grab the crown!`,
             `🚀 Who will break the ice today? First place on the podium is wide open!`,
           ]
         : [
-            `🏁 La sfida in ${sectionLabel} è ufficialmente aperta: chi conquisterà per primo la vetta del podio?`,
+            `🏁 La sfida della Stagione ${seasonNumber} in ${sectionLabel} è aperta: chi conquisterà per primo la vetta del podio?`,
             `🧩 Neuroni caldi e cronometro pronto: il trono di ${sectionLabel} aspetta ancora il suo primo campione!`,
             `✨ Tutto ancora a zero in ${sectionLabel}: basta il primo puzzle di giornata per prendersi la corona!`,
             `🚀 Chi romperà il ghiaccio oggi? Il primo posto del podio è libero e cerca padrone!`,
@@ -94,7 +144,7 @@ export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
           `🏆 Doppio applauso per ${joinedNames}, insieme sul gradino più alto del podio con ${pts} pt!`,
           `🎉 Equilibrio perfetto in cima! ${joinedNames} guardano tutti dall'alto a quota ${pts} pt!`,
         ];
-  }, [leaders, sectionLabel, lang]);
+  }, [leaders, sectionLabel, lang, seasonNumber, isPastSeason]);
 
   useEffect(() => {
     loopCounterRef.current = 0;
@@ -139,7 +189,11 @@ export const LeaderCongratsBanner: React.FC<LeaderCongratsBannerProps> = ({
         aria-hidden="true"
         className="z-10 ml-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-amber-300/80 bg-white/90 text-amber-600 shadow-sm dark:border-amber-500/45 dark:bg-slate-800 dark:text-amber-300"
       >
-        <Sparkles className="h-3.5 w-3.5" />
+        {isPastSeason ? (
+          <Trophy className="h-3.5 w-3.5" />
+        ) : (
+          <Sparkles className="h-3.5 w-3.5" />
+        )}
       </div>
 
       <div className="relative flex-1 overflow-hidden">

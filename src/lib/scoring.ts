@@ -1,4 +1,5 @@
 import type {
+  BonusScoreEntry,
   DailyPlacementInput,
   Game,
   LeaderboardRow,
@@ -7,6 +8,8 @@ import type {
   User,
 } from '../types/models';
 import { getDisplayName } from './constants';
+
+export const DAILY_SWEEP_BONUS_POINTS = 3;
 
 /**
  * Filtra sempre l'Admin: l'account Admin NON deve mai comparire in nessuna
@@ -97,6 +100,7 @@ export interface ComputeLeaderboardParams {
   members: User[];
   games: Game[];
   scores: ScoreEntry[];
+  bonusScores?: BonusScoreEntry[];
   /** 'overall' per Classifica Generale, oppure game.id per singolo gioco */
   activeView: 'overall' | string;
   /** Usato solo quando activeView === 'overall' */
@@ -107,6 +111,7 @@ export function computeLeaderboard({
   members,
   games,
   scores,
+  bonusScores = [],
   activeView,
   selectedGameIds,
 }: ComputeLeaderboardParams): LeaderboardRow[] {
@@ -122,8 +127,14 @@ export function computeLeaderboard({
         )
       : new Set([activeView]);
 
+  const includeSweepBonuses =
+    activeView === 'overall' &&
+    validGameIds.size > 0 &&
+    includedGameIds.size === validGameIds.size;
+
   const rawRows = playableMembers.map((user) => {
     let points = 0;
+    let bonusPoints = 0;
     let wins = 0;
     let seconds = 0;
     let thirds = 0;
@@ -137,10 +148,21 @@ export function computeLeaderboard({
       }
     }
 
+    if (includeSweepBonuses) {
+      for (const b of bonusScores) {
+        if (b.userId === user.id) {
+          const addBonus = Math.max(0, b.bonusPoints);
+          bonusPoints += addBonus;
+          points += addBonus;
+        }
+      }
+    }
+
     return {
       user,
       fullName: getDisplayName(user),
       points,
+      bonusPoints,
       wins,
       seconds,
       thirds,

@@ -1,7 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
+  Archive,
   Clock,
   Crown,
+  Flag,
   Gamepad2,
   KeyRound,
   Lock,
@@ -13,6 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { ConfirmModal } from './components/ConfirmModal';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { LeaderCongratsBanner } from './components/LeaderCongratsBanner';
@@ -47,13 +57,28 @@ import type {
   LoginInput,
   PodiumPlace,
   RegisterInput,
+  Season,
   User,
 } from './types/models';
 
 const SESSION_TOKEN_KEY = 'linkstory_session_token';
 const ACTIVE_GROUP_KEY = 'linkstory_active_group_id';
+const MOBILE_TAB_KEY = 'linkstory_mobile_tab';
 
 type MobileTab = 'leaderboard' | 'games' | 'groups';
+const MOBILE_TAB_ORDER: MobileTab[] = ['leaderboard', 'games', 'groups'];
+
+function readInitialMobileTab(): MobileTab {
+  try {
+    const saved = window.localStorage.getItem(MOBILE_TAB_KEY);
+    if (saved === 'leaderboard' || saved === 'games' || saved === 'groups') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'leaderboard';
+}
 
 function AppInner() {
   const { lang, tr } = usePreferences();
@@ -65,6 +90,10 @@ function AppInner() {
   );
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [bootstrapping, setBootstrapping] = useState<boolean>(Boolean(token));
+
+  const [seasons, setSeasons] = useState<Season[]>([]);
+  const [selectedSeason, setSelectedSeason] = useState<number>(1);
+  const prevActiveSeasonRef = useRef<number | null>(null);
 
   const [games, setGames] = useState<Game[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -78,12 +107,17 @@ function AppInner() {
   const [selectedGameIds, setSelectedGameIds] = useState<string[]>([]);
   const knownGameIdsRef = useRef<Set<string> | null>(null);
 
-  const [mobileTab, setMobileTab] = useState<MobileTab>('leaderboard');
+  const [mobileTab, setMobileTab] = useState<MobileTab>(readInitialMobileTab);
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
+  const programmaticScrollRef = useRef<boolean>(false);
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Modali
   const [addGameOpen, setAddGameOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
+  const [endSeasonConfirmOpen, setEndSeasonConfirmOpen] = useState(false);
+  const [endingSeason, setEndingSeason] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [manageMembersOpen, setManageMembersOpen] = useState(false);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
@@ -99,6 +133,77 @@ function AppInner() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3400);
   }, []);
+
+  const currentSeasonNumber = useMemo(() => {
+    const active = seasons.find((s) => s.status === 'active');
+    if (active) return active.number;
+    if (seasons.length > 0) {
+      return seasons.reduce((m, s) => Math.max(m, s.number), 1);
+    }
+    return snapshot?.currentSeasonNumber ?? 1;
+  }, [seasons, snapshot?.currentSeasonNumber]);
+
+  const isPastSeason = selectedSeason < currentSeasonNumber;
+
+  const selectMobileTab = useCallback(
+    (nextTab: MobileTab, smooth = true) => {
+      setMobileTab(nextTab);
+      try {
+        window.localStorage.setItem(MOBILE_TAB_KEY, nextTab);
+      } catch {
+        // ignore storage errors
+      }
+      const el = mobileCarouselRef.current;
+      if (el && el.clientWidth > 0 && window.innerWidth < 1024) {
+        const idx = MOBILE_TAB_ORDER.indexOf(nextTab);
+        const targetLeft = idx * el.clientWidth;
+        programmaticScrollRef.current = true;
+        if (typeof el.scrollTo === 'function') {
+          el.scrollTo({
+            left: targetLeft,
+            behavior: smooth ? 'smooth' : 'auto',
+          });
+        } else {
+          el.scrollLeft = targetLeft;
+        }
+        window.setTimeout(() => {
+          programmaticScrollRef.current = false;
+        }, 350);
+      }
+    },
+    []
+  );
+
+  // Al caricamento della vista mobile dopo il bootstrap, posiziona subito lo scroll sulla tab salvata (es. Gruppi & Chat)
+  useLayoutEffect(() => {
+    if (!currentUser || currentUser.role === 'admin') return;
+    const el = mobileCarouselRef.current;
+    if (!el || el.clientWidth <= 0 || window.innerWidth >= 1024) return;
+    const idx = MOBILE_TAB_ORDER.indexOf(mobileTab);
+    if (idx >= 0) {
+      el.scrollLeft = idx * el.clientWidth;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id]);
+
+  const handleMobileCarouselScroll = () => {
+    if (programmaticScrollRef.current) return;
+    const el = mobileCarouselRef.current;
+    if (!el || el.clientWidth <= 0 || window.innerWidth >= 1024) return;
+    const idx = Math.min(
+      MOBILE_TAB_ORDER.length - 1,
+      Math.max(0, Math.round(el.scrollLeft / el.clientWidth))
+    );
+    const detected = MOBILE_TAB_ORDER[idx];
+    if (detected && detected !== mobileTab) {
+      setMobileTab(detected);
+      try {
+        window.localStorage.setItem(MOBILE_TAB_KEY, detected);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -140,11 +245,30 @@ function AppInner() {
   const refreshCoreData = useCallback(async () => {
     if (!token || !currentUser) return;
     try {
-      const [loadedGames, loadedGroups, loadedInvitations] = await Promise.all([
-        repo.listGames(token),
-        repo.listGroups(token),
-        repo.listMyInvitations(token),
-      ]);
+      const [loadedSeasons, loadedGames, loadedGroups, loadedInvitations] =
+        await Promise.all([
+          repo.listSeasons(token),
+          repo.listGames(token),
+          repo.listGroups(token),
+          repo.listMyInvitations(token),
+        ]);
+
+      setSeasons(loadedSeasons);
+      const activeSeasonObj = loadedSeasons.find((s) => s.status === 'active');
+      const latestActiveNum =
+        activeSeasonObj?.number ??
+        loadedSeasons.reduce((m, s) => Math.max(m, s.number), 1);
+
+      if (prevActiveSeasonRef.current === null) {
+        prevActiveSeasonRef.current = latestActiveNum;
+        setSelectedSeason(latestActiveNum);
+      } else if (latestActiveNum !== prevActiveSeasonRef.current) {
+        const oldActive = prevActiveSeasonRef.current;
+        prevActiveSeasonRef.current = latestActiveNum;
+        setSelectedSeason((prevSelected) =>
+          prevSelected === oldActive ? latestActiveNum : prevSelected
+        );
+      }
 
       setGames(loadedGames);
       setMyInvitations(loadedInvitations);
@@ -196,13 +320,17 @@ function AppInner() {
       return;
     }
     try {
-      const nextSnap = await repo.getGroupSnapshot(token, activeGroupId);
+      const nextSnap = await repo.getGroupSnapshot(
+        token,
+        activeGroupId,
+        selectedSeason
+      );
       setSnapshot(nextSnap);
       setNowMs(Date.now());
     } catch {
       setSnapshot(null);
     }
-  }, [repo, token, currentUser, activeGroupId]);
+  }, [repo, token, currentUser, activeGroupId, selectedSeason]);
 
   useEffect(() => {
     void refreshCoreData();
@@ -225,6 +353,7 @@ function AppInner() {
     const session = await repo.login(input);
     window.localStorage.setItem(SESSION_TOKEN_KEY, session.token);
     knownGameIdsRef.current = null;
+    prevActiveSeasonRef.current = null;
     setSelectedGameIds([]);
     setToken(session.token);
     setCurrentUser(session.user);
@@ -234,6 +363,7 @@ function AppInner() {
     const session = await repo.register(input);
     window.localStorage.setItem(SESSION_TOKEN_KEY, session.token);
     knownGameIdsRef.current = null;
+    prevActiveSeasonRef.current = null;
     setSelectedGameIds([]);
     setToken(session.token);
     setCurrentUser(session.user);
@@ -251,8 +381,10 @@ function AppInner() {
     }
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
     knownGameIdsRef.current = null;
+    prevActiveSeasonRef.current = null;
     setToken(null);
     setCurrentUser(null);
+    setSeasons([]);
     setGroups([]);
     setMyInvitations([]);
     setSnapshot(null);
@@ -270,6 +402,31 @@ function AppInner() {
   const handleAddUserClick = () => {
     if (currentUser?.role === 'admin') {
       setAddUserOpen(true);
+    }
+  };
+
+  const handleEndSeasonClick = () => {
+    if (currentUser?.role === 'admin') {
+      setEndSeasonConfirmOpen(true);
+    }
+  };
+
+  const handleConfirmEndSeason = async () => {
+    if (!token || currentUser?.role !== 'admin') return;
+    setEndingSeason(true);
+    try {
+      const nextSeason = await repo.endCurrentSeason(token);
+      await refreshCoreData();
+      setSelectedSeason(nextSeason.number);
+      setEndSeasonConfirmOpen(false);
+      showToast(
+        tr(
+          `Stagione ${nextSeason.number - 1} conclusa! È iniziata la Stagione ${nextSeason.number}.`,
+          `Season ${nextSeason.number - 1} ended! Season ${nextSeason.number} has begun.`
+        )
+      );
+    } finally {
+      setEndingSeason(false);
     }
   };
 
@@ -305,7 +462,9 @@ function AppInner() {
     targetUserId: string,
     place: PodiumPlace
   ) => {
-    if (!token || !activeGroupId || activeView === 'overall') return;
+    if (!token || !activeGroupId || activeView === 'overall' || isPastSeason) {
+      return;
+    }
     await repo.awardPlacement(
       token,
       activeGroupId,
@@ -319,7 +478,9 @@ function AppInner() {
   const handleAwardBatchPlacements = async (
     placements: DailyPlacementInput[]
   ) => {
-    if (!token || !activeGroupId || activeView === 'overall') return;
+    if (!token || !activeGroupId || activeView === 'overall' || isPastSeason) {
+      return;
+    }
     await repo.awardBatchPlacements(
       token,
       activeGroupId,
@@ -333,7 +494,9 @@ function AppInner() {
   };
 
   const handleManualScore = async (targetUserId: string, points: number) => {
-    if (!token || !activeGroupId || activeView === 'overall') return;
+    if (!token || !activeGroupId || activeView === 'overall' || isPastSeason) {
+      return;
+    }
     await repo.setScoreManual(token, activeGroupId, activeView, targetUserId, points);
     await refreshSnapshot();
   };
@@ -464,9 +627,9 @@ function AppInner() {
     showToast(tr('Hai abbandonato il gruppo.', 'You left the group.'));
   };
 
-  const handleSendChatMessage = async (message: string) => {
+  const handleSendChatMessage = async (message: string, asNotice = false) => {
     if (!token || !activeGroupId) return;
-    await repo.sendChatMessage(token, activeGroupId, message);
+    await repo.sendChatMessage(token, activeGroupId, message, asNotice);
     await refreshSnapshot();
   };
 
@@ -488,7 +651,7 @@ function AppInner() {
   };
 
   const handleRequestScorePermission = async () => {
-    if (!token || !activeGroupId) return;
+    if (!token || !activeGroupId || isPastSeason) return;
     await repo.requestScoreEditPermission(token, activeGroupId);
     await refreshSnapshot();
     showToast(
@@ -524,7 +687,7 @@ function AppInner() {
 
   // ==================== HANDLERS REAZIONI & COMMENTI ====================
   const handleToggleReaction = async (targetUserId: string, emoji: string) => {
-    if (!token || !activeGroupId) return;
+    if (!token || !activeGroupId || isPastSeason) return;
     const contextGameId = activeView === 'overall' ? 'overall' : activeView;
     await repo.toggleReaction(
       token,
@@ -537,7 +700,7 @@ function AppInner() {
   };
 
   const handleAddComment = async (targetUserId: string, message: string) => {
-    if (!token || !activeGroupId) return;
+    if (!token || !activeGroupId || isPastSeason) return;
     const contextGameId = activeView === 'overall' ? 'overall' : activeView;
     await repo.addComment(
       token,
@@ -583,7 +746,9 @@ function AppInner() {
   );
 
   const myActiveScoreGrant = useMemo(() => {
-    if (!currentUser || !activeGroup || !snapshot?.scoreGrants) return null;
+    if (!currentUser || !activeGroup || !snapshot?.scoreGrants || isPastSeason) {
+      return null;
+    }
     return (
       snapshot.scoreGrants.find(
         (g) =>
@@ -592,9 +757,12 @@ function AppInner() {
           Date.parse(g.expiresAt) > nowMs
       ) ?? null
     );
-  }, [currentUser, activeGroup, snapshot?.scoreGrants, nowMs]);
+  }, [currentUser, activeGroup, snapshot?.scoreGrants, nowMs, isPastSeason]);
 
-  const canEditActiveGroupScores = Boolean(isGroupAdmin || myActiveScoreGrant);
+  // Niente è modificabile quando è selezionata una stagione passata, nemmeno dagli amministratori!
+  const canEditActiveGroupScores = Boolean(
+    !isPastSeason && (isGroupAdmin || myActiveScoreGrant)
+  );
 
   const hasPendingScoreRequest = useMemo(() => {
     if (!currentUser || !snapshot?.messages) return false;
@@ -612,10 +780,18 @@ function AppInner() {
       members: activeGroup.members,
       games,
       scores: snapshot?.scores ?? [],
+      bonusScores: snapshot?.bonusScores ?? [],
       activeView,
       selectedGameIds,
     });
-  }, [activeGroup, games, snapshot?.scores, activeView, selectedGameIds]);
+  }, [
+    activeGroup,
+    games,
+    snapshot?.scores,
+    snapshot?.bonusScores,
+    activeView,
+    selectedGameIds,
+  ]);
 
   const contextGameId = activeGame ? activeGame.id : 'overall';
   const interactionRow = useMemo(
@@ -649,16 +825,67 @@ function AppInner() {
 
   return (
     <div className="min-h-screen bg-queens-canvas text-queens-ink flex flex-col">
-      <Header
-        currentUser={currentUser}
-        activeGroup={activeGroup}
-        pendingInvitationsCount={myInvitations.length}
-        onOpenInvitationsClick={() => setInvitationsOpen(true)}
-        onManageGroupClick={() => setManageMembersOpen(true)}
-        onAddGameClick={handleAddGameClick}
-        onAddUserClick={handleAddUserClick}
-        onLogout={() => void handleLogout()}
-      />
+      {/* Blocco sticky unico in alto (Header + barra sezioni mobile): zero sovrapposizioni su smartphone! */}
+      <div className="sticky top-0 z-30">
+        <Header
+          currentUser={currentUser}
+          activeGroup={activeGroup}
+          seasons={seasons}
+          selectedSeason={selectedSeason}
+          currentSeasonNumber={currentSeasonNumber}
+          pendingInvitationsCount={myInvitations.length}
+          onSelectSeason={setSelectedSeason}
+          onEndSeasonClick={handleEndSeasonClick}
+          onOpenInvitationsClick={() => setInvitationsOpen(true)}
+          onManageGroupClick={() => setManageMembersOpen(true)}
+          onAddGameClick={handleAddGameClick}
+          onAddUserClick={handleAddUserClick}
+          onLogout={() => void handleLogout()}
+        />
+
+        {!isSystemAdmin && (
+          <div className="lg:hidden border-b border-queens-border bg-white/95 px-3 py-2 backdrop-blur-sm">
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-queens-canvas p-1 border border-queens-border">
+              <button
+                type="button"
+                onClick={() => selectMobileTab('leaderboard')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+                  mobileTab === 'leaderboard'
+                    ? 'bg-white text-queens-skyDeep shadow-sm'
+                    : 'text-queens-muted'
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                <span>{tr('Classifica', 'Leaderboard')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => selectMobileTab('games')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+                  mobileTab === 'games'
+                    ? 'bg-white text-queens-sageDeep shadow-sm'
+                    : 'text-queens-muted'
+                }`}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>{tr('Giochi', 'Games')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => selectMobileTab('groups')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+                  mobileTab === 'groups'
+                    ? 'bg-white text-queens-lavenderDeep shadow-sm'
+                    : 'text-queens-muted'
+                }`}
+              >
+                <MessageSquareText className="h-3.5 w-3.5" />
+                <span>{tr('Gruppi & Chat', 'Groups & Chat')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {isSystemAdmin ? (
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 space-y-6">
@@ -677,8 +904,8 @@ function AppInner() {
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-queens-muted max-w-2xl">
                     {tr(
-                      "Per garantire la privacy totale, l'account Admin non ha visibilità sui gruppi creati dagli utenti né sulle relative classifiche o chat. I punteggi di ciascun gruppo vengono gestiti direttamente dall'Amministratore del gruppo (o dai membri da lui temporaneamente autorizzati in chat).",
-                      'To guarantee complete privacy, the system Admin account cannot see user groups, leaderboards, or chats. Group scores are managed directly by each Group Admin (or members temporarily authorized in chat).'
+                      "Per garantire la privacy totale, l'account Admin non ha visibilità sui gruppi creati dagli utenti né sulle relative classifiche o chat. Da qui puoi gestire i giochi globali, gli account utente e il passaggio da una stagione alla successiva.",
+                      'To guarantee complete privacy, the system Admin account cannot see user groups, leaderboards, or chats. From here you manage global games, user accounts, and season transitions.'
                     )}
                   </p>
                 </div>
@@ -700,6 +927,19 @@ function AppInner() {
                 >
                   <Plus className="h-4 w-4" />
                   <span>{tr('Aggiungi Utente', 'Add User')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEndSeasonClick}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-queens-coralDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90"
+                >
+                  <Flag className="h-4 w-4" />
+                  <span>
+                    {tr(
+                      `Termina Stagione ${currentSeasonNumber}`,
+                      `End Season ${currentSeasonNumber}`
+                    )}
+                  </span>
                 </button>
               </div>
             </div>
@@ -748,310 +988,316 @@ function AppInner() {
           </div>
         </main>
       ) : (
-        <>
-          {/* Barra tab mobile/tablet */}
-          <div className="lg:hidden sticky top-[64px] z-20 border-b border-queens-border bg-white/95 px-4 py-2 backdrop-blur-sm">
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-queens-canvas p-1 border border-queens-border">
-              <button
-                type="button"
-                onClick={() => setMobileTab('leaderboard')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
-                  mobileTab === 'leaderboard'
-                    ? 'bg-white text-queens-skyDeep shadow-sm'
-                    : 'text-queens-muted'
-                }`}
-              >
-                <Trophy className="h-3.5 w-3.5" />
-                <span>{tr('Classifica', 'Leaderboard')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileTab('games')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
-                  mobileTab === 'games'
-                    ? 'bg-white text-queens-sageDeep shadow-sm'
-                    : 'text-queens-muted'
-                }`}
-              >
-                <Gamepad2 className="h-3.5 w-3.5" />
-                <span>{tr('Giochi', 'Games')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileTab('groups')}
-                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
-                  mobileTab === 'groups'
-                    ? 'bg-white text-queens-lavenderDeep shadow-sm'
-                    : 'text-queens-muted'
-                }`}
-              >
-                <MessageSquareText className="h-3.5 w-3.5" />
-                <span>{tr('Gruppi & Chat', 'Groups & Chat')}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Layout Desktop a 3 Colonne */}
-          <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 sm:px-6">
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[245px_minmax(0,1fr)_345px] items-start">
-              {/* COLONNA SINISTRA: Sidebar Navigazione Giochi */}
-              <div
-                className={mobileTab === 'games' ? 'block' : 'hidden lg:block'}
-              >
-                <Sidebar
-                  games={games}
-                  activeView={activeView}
-                  onSelectView={(view) => {
-                    setActiveView(view);
-                    setMobileTab('leaderboard');
-                  }}
-                />
-              </div>
-
-              {/* COLONNA CENTRALE */}
-              <div
-                className={
-                  mobileTab === 'leaderboard'
-                    ? 'block min-w-0'
-                    : 'hidden lg:block min-w-0'
-                }
-              >
-                <div className="rounded-2xl border border-queens-border bg-white p-4 sm:p-6 shadow-card space-y-5">
-                  {/* Intestazione sezione attiva */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-queens-border pb-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {activeGame ? (
-                        <img
-                          src={activeGame.iconUrl}
-                          alt={activeGame.name}
-                          className="h-11 w-11 shrink-0 rounded-xl border border-queens-border bg-white object-cover shadow-sm"
-                        />
-                      ) : (
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-queens-lemonSoft border border-queens-lemon text-queens-lemonDeep shadow-sm">
-                          <Trophy className="h-5 w-5" />
-                        </div>
-                      )}
-
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="truncate text-lg sm:text-xl font-extrabold text-queens-ink">
-                            {sectionLabel}
-                          </h2>
-                          {activeGame && (
-                            <span
-                              className="rounded-full px-2.5 py-0.5 text-xs font-bold text-queens-ink border border-black/5"
-                              style={{
-                                backgroundColor: `${activeGame.accentColor}66`,
-                              }}
-                            >
-                              {formatGamePointsScale(activeGame.pointsPerWin)}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-queens-muted">
-                          {activeGame
-                            ? tr(
-                                `1° posto: ${getPointsForPlace(
-                                  1,
-                                  activeGame.pointsPerWin
-                                )} pt · 2° posto: ${getPointsForPlace(
-                                  2,
-                                  activeGame.pointsPerWin
-                                )} pt · 3° posto: ${getPointsForPlace(
-                                  3,
-                                  activeGame.pointsPerWin
-                                )} pt · dal 4°: 0 pt`,
-                                `1st place: ${getPointsForPlace(
-                                  1,
-                                  activeGame.pointsPerWin
-                                )} pt · 2nd place: ${getPointsForPlace(
-                                  2,
-                                  activeGame.pointsPerWin
-                                )} pt · 3rd place: ${getPointsForPlace(
-                                  3,
-                                  activeGame.pointsPerWin
-                                )} pt · 4th+: 0 pt`
-                              )
-                            : tr(
-                                'Somma automatica dei punti ottenuti nei giochi selezionati.',
-                                'Automatic sum of points earned across selected games.'
-                              )}
-                        </p>
-                      </div>
-                    </div>
-
-                    {activeGame && activeGroup && (
-                      <div>
-                        {isGroupAdmin ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
-                            <Crown className="h-3.5 w-3.5" />
-                            <span>
-                              {tr(
-                                'Admin gruppo: puoi aggiornare i punteggi',
-                                'Group admin: you can update scores'
-                              )}
-                            </span>
-                          </span>
-                        ) : myActiveScoreGrant ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3 py-1.5 text-xs font-bold text-queens-sageDeep">
-                            <Clock className="h-3.5 w-3.5" />
-                            <span>
-                              {tr(
-                                `Permesso temporaneo attivo fino alle ${new Intl.DateTimeFormat(
-                                  locale,
-                                  {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  }
-                                ).format(new Date(myActiveScoreGrant.expiresAt))}`,
-                                `Temporary permission active until ${new Intl.DateTimeFormat(
-                                  locale,
-                                  {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  }
-                                ).format(new Date(myActiveScoreGrant.expiresAt))}`
-                              )}
-                            </span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={hasPendingScoreRequest}
-                            onClick={() => void handleRequestScorePermission()}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-bold text-queens-lavenderDeep transition hover:bg-queens-lavender/45 disabled:opacity-60"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" />
-                            <span>
-                              {hasPendingScoreRequest
-                                ? tr(
-                                    'Richiesta punteggi in attesa in chat',
-                                    'Score request pending in chat'
-                                  )
-                                : tr(
-                                    'Chiedi permesso punteggi in chat',
-                                    'Request score permission in chat'
-                                  )}
-                            </span>
-                          </button>
+        /* Mobile: Carosello orizzontale scroll-snap a 3 sezioni (swipe destra/sinistra) | Desktop lg+: Griglia 3 Colonne */
+        <main className="mx-auto w-full max-w-[1600px] flex-1 py-4 sm:py-5 lg:px-6">
+          <div
+            ref={mobileCarouselRef}
+            onScroll={handleMobileCarouselScroll}
+            className="flex overflow-x-auto snap-x snap-mandatory ls-no-scrollbar lg:grid lg:grid-cols-[245px_minmax(0,1fr)_345px] lg:gap-5 lg:overflow-visible items-start"
+          >
+            {/* SLIDE 1 MOBILE (Classifica) / COLONNA CENTRALE DESKTOP (lg:order-2) */}
+            <div
+              className={`w-full shrink-0 snap-start px-3 sm:px-6 lg:px-0 lg:order-2 min-w-0 ${
+                mobileTab !== 'leaderboard'
+                  ? 'max-lg:max-h-[78vh] max-lg:overflow-hidden'
+                  : ''
+              }`}
+            >
+              <div className="rounded-2xl border border-queens-border bg-white p-4 sm:p-6 shadow-card space-y-5">
+                {/* Banner informativo stagione passata in sola lettura */}
+                {isPastSeason && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/50 dark:bg-amber-950/80 dark:text-amber-100">
+                    <div className="flex items-center gap-2 font-bold">
+                      <Archive className="h-4 w-4 shrink-0" />
+                      <span>
+                        {tr(
+                          `Stai consultando l'archivio della Stagione ${selectedSeason} (conclusa): tutti i punteggi sono definitivi e non modificabili.`,
+                          `Viewing archived Season ${selectedSeason} (ended): all scores are final and read-only.`
                         )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeason(currentSeasonNumber)}
+                      className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 transition hover:bg-amber-100 dark:bg-slate-900 dark:text-amber-100"
+                    >
+                      {tr(
+                        `Torna a Stagione ${currentSeasonNumber} (attuale)`,
+                        `Back to Season ${currentSeasonNumber} (current)`
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {/* Intestazione sezione attiva */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-queens-border pb-4">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {activeGame ? (
+                      <img
+                        src={activeGame.iconUrl}
+                        alt={activeGame.name}
+                        className="h-11 w-11 shrink-0 rounded-xl border border-queens-border bg-white object-cover shadow-sm"
+                      />
+                    ) : (
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-queens-lemonSoft border border-queens-lemon text-queens-lemonDeep shadow-sm">
+                        <Trophy className="h-5 w-5" />
                       </div>
                     )}
+
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate text-lg sm:text-xl font-extrabold text-queens-ink">
+                          {sectionLabel}
+                        </h2>
+                        {activeGame && (
+                          <span
+                            className="rounded-full px-2.5 py-0.5 text-xs font-bold text-queens-ink border border-black/5"
+                            style={{
+                              backgroundColor: `${activeGame.accentColor}66`,
+                            }}
+                          >
+                            {formatGamePointsScale(activeGame.pointsPerWin)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-queens-muted">
+                        {activeGame
+                          ? tr(
+                              `1° posto: ${getPointsForPlace(
+                                1,
+                                activeGame.pointsPerWin
+                              )} pt · 2° posto: ${getPointsForPlace(
+                                2,
+                                activeGame.pointsPerWin
+                              )} pt · 3° posto: ${getPointsForPlace(
+                                3,
+                                activeGame.pointsPerWin
+                              )} pt · dal 4°: 0 pt`,
+                              `1st place: ${getPointsForPlace(
+                                1,
+                                activeGame.pointsPerWin
+                              )} pt · 2nd place: ${getPointsForPlace(
+                                2,
+                                activeGame.pointsPerWin
+                              )} pt · 3rd place: ${getPointsForPlace(
+                                3,
+                                activeGame.pointsPerWin
+                              )} pt · 4th+: 0 pt`
+                            )
+                          : tr(
+                              'Somma automatica dei giochi selezionati (+3 pt bonus per 1° posto in tutti i giochi in un giorno).',
+                              'Automatic sum of selected games (+3 bonus pt for finishing 1st in all games in a day).'
+                            )}
+                      </p>
+                    </div>
                   </div>
 
-                  {!activeGroup ? (
-                    <div className="rounded-2xl border border-dashed border-queens-sky bg-queens-skySoft/45 px-6 py-12 text-center">
-                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white border border-queens-sky/60 text-queens-skyDeep shadow-sm">
-                        <Users className="h-6 w-6" />
-                      </div>
-                      <h3 className="text-base font-bold text-queens-ink">
-                        {tr(
-                          'Crea il tuo primo gruppo per iniziare!',
-                          'Create your first group to get started!'
-                        )}
-                      </h3>
-                      <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-queens-muted">
-                        {tr(
-                          "Le classifiche, i podi e la chat sono privati e isolati per gruppo. Crea un gruppo ora: diventerai l'amministratore del gruppo e potrai invitare o rimuovere amici in qualsiasi momento.",
-                          'Leaderboards, podiums, and chats are private and isolated per group. Create a group now to become Group Admin and invite your friends anytime.'
-                        )}
-                      </p>
-                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  {activeGame && activeGroup && (
+                    <div>
+                      {isPastSeason ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-3 py-1.5 text-xs font-bold text-queens-muted">
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>
+                            {tr(
+                              `Stagione ${selectedSeason} conclusa (sola lettura)`,
+                              `Season ${selectedSeason} ended (read-only)`
+                            )}
+                          </span>
+                        </span>
+                      ) : isGroupAdmin ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
+                          <Crown className="h-3.5 w-3.5" />
+                          <span>
+                            {tr(
+                              'Admin gruppo: puoi aggiornare i punteggi',
+                              'Group admin: you can update scores'
+                            )}
+                          </span>
+                        </span>
+                      ) : myActiveScoreGrant ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-3 py-1.5 text-xs font-bold text-queens-sageDeep">
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>
+                            {tr(
+                              `Permesso temporaneo attivo fino alle ${new Intl.DateTimeFormat(
+                                locale,
+                                {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                }
+                              ).format(new Date(myActiveScoreGrant.expiresAt))}`,
+                              `Temporary permission active until ${new Intl.DateTimeFormat(
+                                locale,
+                                {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                }
+                              ).format(new Date(myActiveScoreGrant.expiresAt))}`
+                            )}
+                          </span>
+                        </span>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => setCreateGroupOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#234994]"
+                          disabled={hasPendingScoreRequest}
+                          onClick={() => void handleRequestScorePermission()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-bold text-queens-lavenderDeep transition hover:bg-queens-lavender/45 disabled:opacity-60"
                         >
-                          <Plus className="h-4 w-4" />
-                          <span>{tr('Aggiungi Gruppo', 'Add Group')}</span>
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>
+                            {hasPendingScoreRequest
+                              ? tr(
+                                  'Richiesta punteggi in attesa in chat',
+                                  'Score request pending in chat'
+                                )
+                              : tr(
+                                  'Chiedi permesso punteggi in chat',
+                                  'Request score permission in chat'
+                                )}
+                          </span>
                         </button>
-                        {myInvitations.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setInvitationsOpen(true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-4 py-2 text-xs font-bold text-queens-sageDeep shadow-sm transition hover:bg-queens-sage/45"
-                          >
-                            <Mail className="h-4 w-4" />
-                            <span>
-                              {tr(
-                                `Apri inviti ricevuti (${myInvitations.length})`,
-                                `Open received invites (${myInvitations.length})`
-                              )}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <LeaderCongratsBanner
-                        rows={leaderboardRows}
-                        sectionLabel={sectionLabel}
-                      />
-
-                      <Podium
-                        rows={leaderboardRows}
-                        accentColor={activeGame?.accentColor}
-                      />
-
-                      {activeView === 'overall' && (
-                        <GameToggleBar
-                          games={games}
-                          selectedGameIds={selectedGameIds}
-                          onToggleGame={handleToggleGame}
-                          onSelectAll={handleSelectAllGames}
-                        />
                       )}
-
-                      <LeaderboardList
-                        rows={leaderboardRows}
-                        activeGame={activeGame}
-                        currentUser={currentUser}
-                        groupAdminIds={activeGroup.adminIds}
-                        canEditScores={canEditActiveGroupScores}
-                        reactions={snapshot?.reactions ?? []}
-                        comments={snapshot?.comments ?? []}
-                        onAwardPlacement={handleAwardPlacement}
-                        onAwardBatchPlacements={handleAwardBatchPlacements}
-                        onManualScore={handleManualScore}
-                        onToggleReaction={handleToggleReaction}
-                        onOpenInteractions={(row) =>
-                          setInteractionTargetUserId(row.user.id)
-                        }
-                      />
-                    </>
+                    </div>
                   )}
                 </div>
-              </div>
 
-              {/* COLONNA DESTRA: Pannello Gruppi & Chat Testuale */}
-              <div
-                className={mobileTab === 'groups' ? 'block' : 'hidden lg:block'}
-              >
-                <RightPanel
-                  currentUser={currentUser}
-                  groups={groups}
-                  activeGroup={activeGroup}
-                  messages={snapshot?.messages ?? []}
-                  scoreGrants={snapshot?.scoreGrants ?? []}
-                  nowMs={nowMs}
-                  onSelectGroup={(id) => {
-                    handleSelectGroup(id);
-                    setMobileTab('leaderboard');
-                  }}
-                  onOpenCreateGroup={() => setCreateGroupOpen(true)}
-                  onOpenManageMembers={() => setManageMembersOpen(true)}
-                  onLeaveGroup={handleLeaveGroup}
-                  onSendMessage={handleSendChatMessage}
-                  onEditMessage={handleEditChatMessage}
-                  onDeleteMessage={handleDeleteChatMessage}
-                  onRequestScorePermission={handleRequestScorePermission}
-                  onRespondScoreRequest={handleRespondScoreRequest}
-                />
+                {!activeGroup ? (
+                  <div className="rounded-2xl border border-dashed border-queens-sky bg-queens-skySoft/45 px-6 py-12 text-center">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white border border-queens-sky/60 text-queens-skyDeep shadow-sm">
+                      <Users className="h-6 w-6" />
+                    </div>
+                    <h3 className="text-base font-bold text-queens-ink">
+                      {tr(
+                        'Crea il tuo primo gruppo per iniziare!',
+                        'Create your first group to get started!'
+                      )}
+                    </h3>
+                    <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-queens-muted">
+                      {tr(
+                        "Le classifiche, i podi e la chat sono privati e isolati per gruppo. Crea un gruppo ora: diventerai l'amministratore del gruppo e potrai invitare o rimuovere amici in qualsiasi momento.",
+                        'Leaderboards, podiums, and chats are private and isolated per group. Create a group now to become Group Admin and invite your friends anytime.'
+                      )}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setCreateGroupOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#234994]"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>{tr('Aggiungi Gruppo', 'Add Group')}</span>
+                      </button>
+                      {myInvitations.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setInvitationsOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sage bg-queens-sageSoft px-4 py-2 text-xs font-bold text-queens-sageDeep shadow-sm transition hover:bg-queens-sage/45"
+                        >
+                          <Mail className="h-4 w-4" />
+                          <span>
+                            {tr(
+                              `Apri inviti ricevuti (${myInvitations.length})`,
+                              `Open received invites (${myInvitations.length})`
+                            )}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <LeaderCongratsBanner
+                      rows={leaderboardRows}
+                      sectionLabel={sectionLabel}
+                      seasonNumber={selectedSeason}
+                      isPastSeason={isPastSeason}
+                    />
+
+                    <Podium
+                      rows={leaderboardRows}
+                      accentColor={activeGame?.accentColor}
+                    />
+
+                    {activeView === 'overall' && (
+                      <GameToggleBar
+                        games={games}
+                        selectedGameIds={selectedGameIds}
+                        onToggleGame={handleToggleGame}
+                        onSelectAll={handleSelectAllGames}
+                      />
+                    )}
+
+                    <LeaderboardList
+                      rows={leaderboardRows}
+                      activeGame={activeGame}
+                      currentUser={currentUser}
+                      groupAdminIds={activeGroup.adminIds}
+                      canEditScores={canEditActiveGroupScores}
+                      reactions={snapshot?.reactions ?? []}
+                      comments={snapshot?.comments ?? []}
+                      onAwardPlacement={handleAwardPlacement}
+                      onAwardBatchPlacements={handleAwardBatchPlacements}
+                      onManualScore={handleManualScore}
+                      onToggleReaction={handleToggleReaction}
+                      onOpenInteractions={(row) =>
+                        setInteractionTargetUserId(row.user.id)
+                      }
+                    />
+                  </>
+                )}
               </div>
             </div>
-          </main>
-        </>
+
+            {/* SLIDE 2 MOBILE (Giochi) / COLONNA SINISTRA DESKTOP (lg:order-1) */}
+            <div
+              className={`w-full shrink-0 snap-start px-3 sm:px-6 lg:px-0 lg:order-1 ${
+                mobileTab !== 'games'
+                  ? 'max-lg:max-h-[78vh] max-lg:overflow-hidden'
+                  : ''
+              }`}
+            >
+              <Sidebar
+                games={games}
+                activeView={activeView}
+                onSelectView={(view) => {
+                  setActiveView(view);
+                  selectMobileTab('leaderboard');
+                }}
+              />
+            </div>
+
+            {/* SLIDE 3 MOBILE (Gruppi & Chat) / COLONNA DESTRA DESKTOP (lg:order-3) */}
+            <div
+              className={`w-full shrink-0 snap-start px-3 sm:px-6 lg:px-0 lg:order-3 ${
+                mobileTab !== 'groups'
+                  ? 'max-lg:max-h-[78vh] max-lg:overflow-hidden'
+                  : ''
+              }`}
+            >
+              <RightPanel
+                currentUser={currentUser}
+                groups={groups}
+                activeGroup={activeGroup}
+                isPastSeason={isPastSeason}
+                messages={snapshot?.messages ?? []}
+                scoreGrants={snapshot?.scoreGrants ?? []}
+                nowMs={nowMs}
+                onSelectGroup={(id) => {
+                  handleSelectGroup(id);
+                  selectMobileTab('leaderboard');
+                }}
+                onOpenCreateGroup={() => setCreateGroupOpen(true)}
+                onOpenManageMembers={() => setManageMembersOpen(true)}
+                onLeaveGroup={handleLeaveGroup}
+                onSendMessage={handleSendChatMessage}
+                onEditMessage={handleEditChatMessage}
+                onDeleteMessage={handleDeleteChatMessage}
+                onRequestScorePermission={handleRequestScorePermission}
+                onRespondScoreRequest={handleRespondScoreRequest}
+              />
+            </div>
+          </div>
+        </main>
       )}
 
       {/* Modali */}
@@ -1065,6 +1311,34 @@ function AppInner() {
         open={addUserOpen}
         onClose={() => setAddUserOpen(false)}
         onCreateUser={handleAdminCreateUser}
+      />
+
+      <ConfirmModal
+        open={endSeasonConfirmOpen}
+        onClose={() => setEndSeasonConfirmOpen(false)}
+        title={tr(
+          `Termina Stagione ${currentSeasonNumber}`,
+          `End Season ${currentSeasonNumber}`
+        )}
+        tone="danger"
+        loading={endingSeason}
+        confirmLabel={tr(
+          `Conferma e avvia Stagione ${currentSeasonNumber + 1}`,
+          `Confirm & start Season ${currentSeasonNumber + 1}`
+        )}
+        onConfirm={handleConfirmEndSeason}
+        message={
+          <p>
+            {tr(
+              `Sei sicuro di voler terminare la Stagione ${currentSeasonNumber}? Tutti i punteggi finali della Stagione ${currentSeasonNumber} verranno archiviati definitivamente nello storico (senza più possibilità di modifica) e inizierà subito la Stagione ${
+                currentSeasonNumber + 1
+              } con classifiche azzerate per tutti i gruppi.`,
+              `Are you sure you want to end Season ${currentSeasonNumber}? All final scores of Season ${currentSeasonNumber} will be permanently archived (read-only) and Season ${
+                currentSeasonNumber + 1
+              } will start immediately at 0 points for all groups.`
+            )}
+          </p>
+        }
       />
 
       <CreateGroupModal

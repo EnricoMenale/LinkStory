@@ -10,6 +10,7 @@ LinkStory funziona direttamente dal browser tramite il link che hai ricevuto: **
 
 * Sotto il modulo di accesso trovi il pulsante **`Come funziona LinkStory?`**, che apre in qualsiasi momento un breve riepilogo illustrato del funzionamento della pagina.
 * Sia nella schermata iniziale di Login sia nella barra in alto accanto al tuo nome e alla casella inviti trovi i due selettori rapidi sincronizzati per **Tema (`☀️` Light / `🌙` Dark)** e **Lingua (`🇮🇹` Italiano / `🇺🇸` English)**.
+* Su smartphone puoi passare tra **Classifica**, **Giochi** e **Gruppi & Chat** sia toccando le schede in alto sia **scorrendo lo schermo a destra e sinistra** (la sezione attiva viene mantenuta anche aggiornando la pagina).
 
 ---
 
@@ -77,9 +78,11 @@ Il punteggio premia i **primi 3 classificati** di ciascun puzzle giornaliero di 
   * **Zip** → `1°: 6 pt` · `2°: 4 pt` · `3°: 2 pt` · `altri: 0 pt`
 
 * **Regola del parimerito:** tutti i giocatori a parimerito valgono insieme **una singola posizione**. Ad esempio, se due giocatori arrivano a parimerito al **1° posto**, sono entrambi primi (`3 pt` o `6 pt`) e chi viene dopo viene considerato **2° posto** (`2 pt` o `4 pt`), poi **3° posto** (`1 pt` o `2 pt`); stesso funzionamento se nello stesso giorno ci sono più primi, più secondi e più terzi.
+* **Bonus En Plein giornaliero (`+3 punti bonus`):** se nello stesso giorno un giocatore arriva **1° in tutti i giochi attivi**, riceve automaticamente **+3 punti bonus** nella Classifica Generale.
 
-### Banner Leader, Classifica Generale e Filtri Toggle
-* **Banner di congratulazioni sopra il podio:** sopra al podio scorre un banner animato (con frasi simpatiche che variano periodicamente) dedicato a chi guida la classifica.
+### Stagioni, Banner Leader, Classifica Generale e Filtri Toggle
+* **Storico Stagioni (tendina accanto al tuo nome in alto):** il selettore mostra la stagione in corso (es. **`Stagione 1 (attuale)`**) e tutte le stagioni precedenti concluse. Selezionando una stagione passata puoi consultare i punteggi finali e il vincitore di quella stagione nel banner sopra il podio (in sola lettura: nessun punteggio passato è modificabile).
+* **Banner di congratulazioni sopra il podio:** sopra al podio scorre un banner animato (con frasi simpatiche che variano periodicamente) dedicato a chi guida la classifica attuale o al vincitore della stagione selezionata.
 * **Singoli Giochi** (menu a sinistra): mostrano il podio Top 3 e le barre proporzionali del singolo gioco, con punti totali e riepilogo dei podi ottenuti (`🥇 · 🥈 · 🥉`).
 * **Classifica Generale** (prima voce a sinistra): calcola automaticamente la somma dei punti ottenuti nei vari giochi.
 * **Punteggi parziali con i Toggle:** sotto il podio della Classifica Generale puoi cliccare sui pulsanti dei singoli giochi per attivarli o disattivarli e vedere subito la classifica parziale dei soli giochi scelti. La tua selezione resta attiva finché non la modifichi o clicchi **`Seleziona tutto`**.
@@ -107,7 +110,7 @@ Chi non è responsabile del gruppo vede il pulsante per chiedere temporaneamente
 * **Reazioni e Commenti sui punteggi:** su ogni riga della classifica puoi cliccare un'emoji (`🔥`, `👑`, `👏`, `😂`, `🤯`, `💀`) oppure aprire il pop-up **`Commenta`** per vedere chi ha reagito e lasciare un messaggio dedicato a quel punteggio.
 * **Chat del Gruppo (`@username`, avvisi punteggi e modifica entro 15 minuti):**
   * Nel pannello in basso a destra puoi scambiare messaggi in tempo reale con i membri del gruppo attivo; ogni messaggio mostra **`@username`** del mittente.
-  * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**. Sopra ogni avviso (o serie consecutiva di avvisi) tutti i membri trovano il pulsante **`Nascondi avvisi`** / **`Mostra avvisi`** per leggere comodamente solo i messaggi degli utenti.
+  * Ogni volta che un punteggio viene aggiornato, in chat compare automaticamente un avviso del tipo **`@username ha modificato il punteggio di ... da x a y`**. Il **creatore del gruppo** può inoltre inviare comunicazioni in stile avviso con il pulsante **`Scrivi avviso`**: tutti gli avvisi consecutivi vengono raccolti sotto il pulsante **`Nascondi avvisi`** / **`Mostra avvisi`** visibile a tutti.
   * Puoi **modificare un tuo messaggio entro 15 minuti dall'invio** cliccando l'icona della matita sul messaggio.
-  * I responsabili del gruppo vedono su ogni singolo messaggio o avviso una piccola tendina con **`Elimina`**, che rimuove definitivamente il messaggio per tutti i partecipanti.
+  * I responsabili del gruppo vedono su ogni singolo messaggio o avviso una piccola tendina con **`Elimina`** (con finestra di conferma, così come per tutte le azioni importanti come **`Abbandona gruppo`**, **`Nomina Admin`** o **`Rimuovi`**), che rimuove definitivamente il messaggio per tutti i partecipanti.
   * La chat accetta **esclusivamente messaggi di testo** (foto, audio, video e file allegati sono disabilitati).

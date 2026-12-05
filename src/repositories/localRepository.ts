@@ -13,6 +13,7 @@ import type {
   RegisterInput,
   ScoreComment,
   ScoreEntry,
+  Season,
   User,
 } from '../types/models';
 import type { LinkStoryRepository } from './types';
@@ -98,6 +99,19 @@ export class LocalApiRepository implements LinkStoryRepository {
       { token }
     );
     return res.users;
+  }
+
+  async listSeasons(token: string): Promise<Season[]> {
+    const res = await apiRequest<{ seasons: Season[] }>('/api/seasons', { token });
+    return res.seasons;
+  }
+
+  async endCurrentSeason(token: string): Promise<Season> {
+    const res = await apiRequest<{ season: Season }>('/api/seasons/end', {
+      method: 'POST',
+      token,
+    });
+    return res.season;
   }
 
   async listGames(token: string): Promise<Game[]> {
@@ -239,9 +253,15 @@ export class LocalApiRepository implements LinkStoryRepository {
     });
   }
 
-  async getGroupSnapshot(token: string, groupId: string): Promise<GroupSnapshot> {
+  async getGroupSnapshot(
+    token: string,
+    groupId: string,
+    seasonNumber?: number
+  ): Promise<GroupSnapshot> {
+    const query =
+      seasonNumber && seasonNumber >= 1 ? `?season=${seasonNumber}` : '';
     return apiRequest<GroupSnapshot>(
-      `/api/groups/${encodeURIComponent(groupId)}/snapshot`,
+      `/api/groups/${encodeURIComponent(groupId)}/snapshot${query}`,
       { token }
     );
   }
@@ -371,14 +391,15 @@ export class LocalApiRepository implements LinkStoryRepository {
   async sendChatMessage(
     token: string,
     groupId: string,
-    message: string
+    message: string,
+    asNotice = false
   ): Promise<ChatMessage> {
     const res = await apiRequest<{ message: ChatMessage }>(
       `/api/groups/${encodeURIComponent(groupId)}/messages`,
       {
         method: 'POST',
         token,
-        body: { message },
+        body: { message, asNotice },
       }
     );
     return res.message;

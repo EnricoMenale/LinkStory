@@ -294,5 +294,77 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
     expect(
       store.awardPlacement(carla, group.id, 'game-wend', carla.id, 2).points
     ).toBe(2);
+
+    // Solo la creatrice (Alice) può inviare messaggi di avviso in chat (nemmeno la co-admin Carla può!)
+    expect(() =>
+      store.sendChatMessage(carla, group.id, 'Avviso non autorizzato', true)
+    ).toThrow(/creatore del gruppo/i);
+    const creatorNotice = store.sendChatMessage(
+      alice,
+      group.id,
+      'Ricordatevi di pubblicare i tempi entro le 21!',
+      true
+    );
+    expect(creatorNotice.kind).toBe('group_notice');
+  });
+
+  it('assegna +3 punti bonus per 1° posto in tutti i giochi in un giorno e gestisce il passaggio di Stagione da parte di Admin', () => {
+    const admin = store.login({ username: 'Admin', password: '689951' }).user;
+    const alice = store.register({
+      firstName: 'Alice',
+      lastName: 'Verdi',
+      username: 'alice_v',
+      password: 'password123',
+    }).user;
+
+    const group = store.createGroup(alice, {
+      name: 'Gruppo Stagioni',
+      memberUsernames: [],
+    });
+
+    // Stagione iniziale = 1
+    expect(store.listSeasons()).toHaveLength(1);
+    expect(store.getCurrentSeason().number).toBe(1);
+
+    // Un utente normale NON può terminare la stagione
+    expect(() => store.endCurrentSeason(alice)).toThrow(ADMIN_ONLY_MESSAGE);
+
+    // Alice arriva 1ª in tutti e 5 i giochi nello stesso giorno -> +3 punti bonus automatici!
+    for (const g of store.listGames()) {
+      store.awardPlacement(alice, group.id, g.id, alice.id, 1);
+    }
+
+    const snapS1 = store.getGroupSnapshot(alice, group.id);
+    expect(snapS1.seasonNumber).toBe(1);
+    expect(snapS1.bonusScores).toEqual([
+      {
+        groupId: group.id,
+        seasonNumber: 1,
+        userId: alice.id,
+        sweepsCount: 1,
+        bonusPoints: 3,
+      },
+    ]);
+    expect(
+      snapS1.messages.some(
+        (m) =>
+          m.kind === 'score_notice' && m.message.includes('+3 punti bonus')
+      )
+    ).toBe(true);
+
+    // Admin termina la Stagione 1 -> inizia la Stagione 2 con punteggi azzerati, mentre la Stagione 1 resta in archivio!
+    const s2 = store.endCurrentSeason(admin);
+    expect(s2.number).toBe(2);
+    expect(s2.status).toBe('active');
+
+    const snapS2 = store.getGroupSnapshot(alice, group.id);
+    expect(snapS2.seasonNumber).toBe(2);
+    expect(snapS2.scores).toEqual([]);
+    expect(snapS2.bonusScores).toEqual([]);
+
+    const archivedS1 = store.getGroupSnapshot(alice, group.id, 1);
+    expect(archivedS1.seasonNumber).toBe(1);
+    expect(archivedS1.scores).toHaveLength(5);
+    expect(archivedS1.bonusScores[0].bonusPoints).toBe(3);
   });
 });

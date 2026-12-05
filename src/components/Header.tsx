@@ -1,16 +1,22 @@
 import React from 'react';
-import { Crown, LogOut, Mail, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
+import { Crown, Flag, LogOut, Mail, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
 import { LinkStoryLogo } from './LinkStoryLogo';
 import { PreferenceToggles } from './PreferenceToggles';
+import { SeasonSelector } from './SeasonSelector';
 import { getDisplayName, isGroupAdminUser } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
 import { getPlayableMembers } from '../lib/scoring';
-import type { Group, User } from '../types/models';
+import type { Group, Season, User } from '../types/models';
 
 interface HeaderProps {
   currentUser: User;
   activeGroup: Group | null;
+  seasons: Season[];
+  selectedSeason: number;
+  currentSeasonNumber: number;
   pendingInvitationsCount: number;
+  onSelectSeason: (seasonNumber: number) => void;
+  onEndSeasonClick: () => void;
   onOpenInvitationsClick: () => void;
   onManageGroupClick: () => void;
   onAddGameClick: () => void;
@@ -21,7 +27,12 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentUser,
   activeGroup,
+  seasons,
+  selectedSeason,
+  currentSeasonNumber,
   pendingInvitationsCount,
+  onSelectSeason,
+  onEndSeasonClick,
   onOpenInvitationsClick,
   onManageGroupClick,
   onAddGameClick,
@@ -36,16 +47,16 @@ export const Header: React.FC<HeaderProps> = ({
   const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-queens-border bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+    <header className="border-b border-queens-border bg-white/95 backdrop-blur-sm">
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6 sm:py-3">
         {/* Sinistra: Logo LS + Titolo */}
-        <div className="flex items-center gap-3 min-w-0">
-          <LinkStoryLogo size={40} className="shrink-0" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <LinkStoryLogo size={36} className="shrink-0 sm:h-10 sm:w-10" />
           <div className="min-w-0">
-            <h1 className="truncate text-base sm:text-lg font-extrabold tracking-tight text-queens-ink">
+            <h1 className="truncate text-sm sm:text-lg font-extrabold tracking-tight text-queens-ink">
               LinkedIn PuzzleGames History
             </h1>
-            <p className="text-[11px] font-medium text-queens-muted leading-none">
+            <p className="text-[10px] sm:text-[11px] font-medium text-queens-muted leading-none">
               LinkStory
             </p>
           </div>
@@ -54,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Centro: Badge Gruppo Attivo (o Modalità Sistema per Admin) */}
         <div className="order-3 w-full sm:order-2 sm:w-auto flex justify-center">
           {isSystemAdmin ? (
-            <div className="inline-flex items-center gap-2 rounded-full border border-queens-lavender bg-queens-lavenderSoft px-3.5 py-1.5 text-xs font-semibold text-queens-lavenderDeep">
+            <div className="inline-flex items-center gap-2 rounded-full border border-queens-lavender bg-queens-lavenderSoft px-3 py-1 text-xs font-semibold text-queens-lavenderDeep">
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {tr(
@@ -64,9 +75,11 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
           ) : activeGroup ? (
-            <div className="inline-flex items-center gap-2 rounded-full border border-queens-sky/70 bg-queens-skySoft px-3.5 py-1.5 text-xs font-semibold text-queens-skyDeep">
+            <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-queens-sky/70 bg-queens-skySoft px-3 py-1 text-xs font-semibold text-queens-skyDeep">
               <Users className="h-3.5 w-3.5 shrink-0" />
-              <span className="max-w-[180px] truncate">{activeGroup.name}</span>
+              <span className="max-w-[160px] sm:max-w-[200px] truncate">
+                {activeGroup.name}
+              </span>
               <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-queens-ink border border-queens-sky/40">
                 {playableCount}{' '}
                 {playableCount === 1
@@ -98,7 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </div>
           ) : (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-queens-border bg-queens-canvas px-3.5 py-1.5 text-xs font-medium text-queens-muted">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-queens-border bg-queens-canvas px-3 py-1 text-xs font-medium text-queens-muted">
               <Users className="h-3.5 w-3.5" />
               <span>
                 {tr('Nessun gruppo selezionato', 'No group selected')}
@@ -107,14 +120,14 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Destra: Pulsanti Admin (solo Admin), Nome + Casella Posta + Toggle Tema & Lingua, Esci */}
-        <div className="order-2 sm:order-3 flex flex-wrap items-center gap-2">
+        {/* Destra: Pulsanti Admin, Nome + Tendina Stagioni + Casella Posta + Tema & Lingua + Esci */}
+        <div className="order-2 sm:order-3 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
           {isSystemAdmin && (
             <>
               <button
                 type="button"
                 onClick={onAddGameClick}
-                className="inline-flex items-center gap-1 rounded-xl border border-queens-sage bg-queens-sageSoft px-3 py-1.5 text-xs font-semibold text-queens-sageDeep transition hover:bg-queens-sage/45"
+                className="inline-flex items-center gap-1 rounded-xl border border-queens-sage bg-queens-sageSoft px-2.5 py-1.5 text-xs font-semibold text-queens-sageDeep transition hover:bg-queens-sage/45"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{tr('Aggiungi Gioco', 'Add Game')}</span>
@@ -123,24 +136,40 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onAddUserClick}
-                className="inline-flex items-center gap-1 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-semibold text-queens-lavenderDeep transition hover:bg-queens-lavender/40"
+                className="inline-flex items-center gap-1 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-2.5 py-1.5 text-xs font-semibold text-queens-lavenderDeep transition hover:bg-queens-lavender/40"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{tr('Aggiungi Utente', 'Add User')}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={onEndSeasonClick}
+                className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/60 bg-queens-coralSoft px-2.5 py-1.5 text-xs font-bold text-queens-coralDeep transition hover:bg-queens-coral/25"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                <span>{tr('Termina Stagione', 'End Season')}</span>
+              </button>
             </>
           )}
 
-          {/* Blocco Utente + Casella Posta Inviti + Toggle Tema (☀️/🌙) + Toggle Lingua (🇮🇹/🇺🇸) */}
+          {/* Blocco Utente + Tendina Stagioni + Casella Posta + Toggle Tema & Lingua */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-3 py-1.5 text-xs font-semibold text-queens-ink">
+            <div className="flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-2.5 py-1.5 text-xs font-semibold text-queens-ink">
               {isSystemAdmin && (
                 <ShieldCheck className="h-3.5 w-3.5 text-queens-skyDeep" />
               )}
-              <span className="max-w-[130px] sm:max-w-[160px] truncate">
+              <span className="max-w-[110px] sm:max-w-[150px] truncate">
                 {getDisplayName(currentUser)}
               </span>
             </div>
+
+            <SeasonSelector
+              seasons={seasons}
+              selectedSeason={selectedSeason}
+              currentSeasonNumber={currentSeasonNumber}
+              onSelectSeason={onSelectSeason}
+            />
 
             {!isSystemAdmin && (
               <button
@@ -179,11 +208,11 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1 rounded-xl border border-queens-border bg-white px-3 py-1.5 text-xs font-semibold text-queens-muted transition hover:border-queens-coral/50 hover:bg-queens-coralSoft hover:text-queens-coralDeep"
+            className="inline-flex items-center gap-1 rounded-xl border border-queens-border bg-white px-2.5 py-1.5 text-xs font-semibold text-queens-muted transition hover:border-queens-coral/50 hover:bg-queens-coralSoft hover:text-queens-coralDeep"
             title={tr("Esci dall'account", 'Log out')}
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>{tr('Esci', 'Log out')}</span>
+            <span className="hidden sm:inline">{tr('Esci', 'Log out')}</span>
           </button>
         </div>
       </div>

@@ -341,6 +341,17 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                         {tr('Admin gruppo', 'Group admin')}
                       </span>
                     )}
+                    {row.bonusPoints > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2 py-0.5 text-[10px] font-bold text-queens-sageDeep"
+                        title={tr(
+                          'Bonus En Plein (+3 pt per ogni giornata con 1° posto in tutti i giochi)',
+                          'Clean Sweep Bonus (+3 pt for each day finishing 1st in all games)'
+                        )}
+                      >
+                        🌟 +{row.bonusPoints} bonus
+                      </span>
+                    )}
                   </div>
                   {activeGame && (
                     <p className="text-[11px] text-queens-muted">

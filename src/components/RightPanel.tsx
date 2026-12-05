@@ -10,6 +10,7 @@ import {
   EyeOff,
   KeyRound,
   LogOut,
+  Megaphone,
   MessageSquareText,
   Pencil,
   Plus,
@@ -21,7 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Modal } from './Modal';
+import { ConfirmModal } from './ConfirmModal';
 import { isGroupAdminUser } from '../lib/constants';
 import { localizeSystemChatMessage, usePreferences } from '../lib/preferences';
 import { getPlayableMembers } from '../lib/scoring';
@@ -34,6 +35,7 @@ interface RightPanelProps {
   currentUser: User;
   groups: Group[];
   activeGroup: Group | null;
+  isPastSeason?: boolean;
   messages: ChatMessage[];
   scoreGrants: ScoreEditGrant[];
   nowMs: number;
@@ -41,7 +43,7 @@ interface RightPanelProps {
   onOpenCreateGroup: () => void;
   onOpenManageMembers: () => void;
   onLeaveGroup: (groupId: string) => Promise<void>;
-  onSendMessage: (message: string) => Promise<void>;
+  onSendMessage: (message: string, asNotice?: boolean) => Promise<void>;
   onEditMessage: (messageId: string, newMessage: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onRequestScorePermission: () => Promise<void>;
@@ -54,6 +56,10 @@ interface RightPanelProps {
 type ChatRenderBlock =
   | { type: 'single'; msg: ChatMessage }
   | { type: 'notice_group'; groupKey: string; notices: ChatMessage[] };
+
+function isNoticeKind(kind: ChatMessage['kind']): boolean {
+  return kind === 'score_notice' || kind === 'group_notice';
+}
 
 function formatTime(iso: string, locale: string): string {
   try {
@@ -83,6 +89,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   currentUser,
   groups,
   activeGroup,
+  isPastSeason = false,
   messages,
   scoreGrants,
   nowMs,
@@ -100,6 +107,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const locale = lang === 'en' ? 'en-US' : 'it-IT';
 
   const [chatText, setChatText] = useState('');
+  const [sendAsNotice, setSendAsNotice] = useState(false);
   const [chatWarning, setChatWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [requestBusy, setRequestBusy] = useState(false);
@@ -112,20 +120,33 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const [editingText, setEditingText] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Tendina "Elimina" visibile solo agli amministratori del gruppo
+  // Tendina "Elimina" visibile solo agli amministratori del gruppo + conferma eliminazione
   const [openMenuMsgId, setOpenMenuMsgId] = useState<string | null>(null);
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
-  // Tendine "Nascondi avvisi" / "Mostra avvisi" per blocchi contigui di aggiornamenti punteggio (visibili a tutti)
+  // Tendine "Nascondi avvisi" / "Mostra avvisi" per blocchi contigui di avvisi (visibili a tutti)
   const [hiddenNoticeGroups, setHiddenNoticeGroups] = useState<
     Record<string, boolean>
   >({});
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
+  const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
+  const isGroupCreator = Boolean(
+    activeGroup && activeGroup.createdBy === currentUser.id
+  );
+
   useEffect(() => {
     setHiddenNoticeGroups({});
+    setSendAsNotice(false);
   }, [activeGroup?.id]);
+
+  useEffect(() => {
+    if (!isGroupCreator && sendAsNotice) {
+      setSendAsNotice(false);
+    }
+  }, [isGroupCreator, sendAsNotice]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -145,13 +166,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     };
   }, [openMenuMsgId]);
 
-  const isGroupAdmin = isGroupAdminUser(activeGroup, currentUser.id);
-
-  // Raggruppa sequenze contigue di 1 o più avvisi di aggiornamento punteggio (score_notice)
+  // Raggruppa sequenze contigue di 1 o più avvisi (sia score_notice automatici sia group_notice del creatore)
   const chatBlocks: ChatRenderBlock[] = useMemo(() => {
     const blocks: ChatRenderBlock[] = [];
     for (const msg of messages) {
-      if (msg.kind === 'score_notice') {
+      if (isNoticeKind(msg.kind)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'notice_group') {
           last.notices.push(msg);
@@ -251,8 +270,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
     setSending(true);
     try {
-      await onSendMessage(check.text);
+      await onSendMessage(check.text, isGroupCreator && sendAsNotice);
       setChatText('');
+      if (sendAsNotice) {
+        setSendAsNotice(false);
+      }
     } catch (err) {
       setChatWarning(
         err instanceof Error
@@ -304,12 +326,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     }
   };
 
-  const handleDeleteMessage = async (messageId: string) => {
+  const executeDeleteMessage = async () => {
+    if (!confirmDeleteMsgId) return;
+    const messageId = confirmDeleteMsgId;
     setChatWarning(null);
-    setOpenMenuMsgId(null);
     setDeletingMsgId(messageId);
     try {
       await onDeleteMessage(messageId);
+      setConfirmDeleteMsgId(null);
     } catch (err) {
       setChatWarning(
         err instanceof Error
@@ -358,7 +382,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               type="button"
               role="menuitem"
               disabled={isDeletingThis}
-              onClick={() => void handleDeleteMessage(msgId)}
+              onClick={() => {
+                setOpenMenuMsgId(null);
+                setConfirmDeleteMsgId(msgId);
+              }}
               className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft/80 disabled:opacity-50"
             >
               <Trash2 className="h-3 w-3 shrink-0" />
@@ -420,7 +447,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   return (
     <aside
       aria-label={tr('Gruppi e Chat di gruppo', 'Groups and Group Chat')}
-      className="flex flex-col gap-4 lg:sticky lg:top-[76px] lg:max-h-[calc(100vh-96px)]"
+      className="flex flex-col gap-4 lg:sticky lg:top-[84px] lg:max-h-[calc(100vh-100px)]"
     >
       {/* SEZIONE SUPERIORE: GRUPPI PERSONALI */}
       <section className="flex flex-col rounded-2xl border border-queens-border bg-white p-3.5 shadow-card">
@@ -540,7 +567,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       <section
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleDrop}
-        className="flex flex-1 min-h-[340px] max-h-[480px] flex-col rounded-2xl border border-queens-border bg-white p-3.5 shadow-card"
+        className="flex flex-1 min-h-[340px] max-h-[500px] flex-col rounded-2xl border border-queens-border bg-white p-3.5 shadow-card"
       >
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-queens-border pb-2.5">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -558,8 +585,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </div>
           </div>
 
-          {/* Pulsante / Stato permesso temporaneo SOLO per i non-amministratori del gruppo */}
-          {activeGroup && !isGroupAdmin && (
+          {/* Pulsante permesso temporaneo SOLO per i non-amministratori nella stagione attuale */}
+          {activeGroup && !isGroupAdmin && !isPastSeason && (
             <div>
               {myActiveGrant ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2.5 py-1 text-[10px] font-bold text-queens-sageDeep">
@@ -627,7 +654,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
                 return (
                   <div key={`notice-group-${block.groupKey}`} className="space-y-1.5">
-                    {/* Tendina visibile a TUTTI all'inizio della serie di aggiornamenti punteggio */}
+                    {/* Tendina visibile a TUTTI all'inizio della serie di avvisi (aggiornamenti punteggio + avvisi creatore) */}
                     <div className="flex justify-center">
                       <button
                         type="button"
@@ -656,31 +683,40 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     </div>
 
                     {!isHidden &&
-                      block.notices.map((notice) => (
-                        <div
-                          key={notice.id}
-                          className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-start gap-1.5 min-w-0">
-                              <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                              <p className="font-semibold leading-snug break-words">
-                                {localizeSystemChatMessage(
-                                  notice.message,
-                                  notice.kind,
-                                  lang
+                      block.notices.map((notice) => {
+                        const isCreatorNotice = notice.kind === 'group_notice';
+                        return (
+                          <div
+                            key={notice.id}
+                            className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm dark:border-amber-500/45 dark:bg-amber-950/65 dark:text-amber-100"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-1.5 min-w-0">
+                                {isCreatorNotice ? (
+                                  <Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+                                ) : (
+                                  <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
                                 )}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <span className="text-[10px] text-amber-800/75">
-                                {formatTime(notice.createdAt, locale)}
-                              </span>
-                              {renderAdminMessageMenu(notice.id)}
+                                <p className="font-semibold leading-snug break-words">
+                                  {isCreatorNotice
+                                    ? `📢 @${notice.username}: ${notice.message}`
+                                    : localizeSystemChatMessage(
+                                        notice.message,
+                                        notice.kind,
+                                        lang
+                                      )}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <span className="text-[10px] text-amber-800/75 dark:text-amber-200/80">
+                                  {formatTime(notice.createdAt, locale)}
+                                </span>
+                                {renderAdminMessageMenu(notice.id)}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                   </div>
                 );
               }
@@ -728,7 +764,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               '⏳ Waiting for approval'
                             )}
                           </span>
-                          {isGroupAdmin && (
+                          {isGroupAdmin && !isPastSeason && (
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -773,7 +809,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                   }`
                                 )}
                               </span>
-                              {isGroupAdmin && (
+                              {isGroupAdmin && !isPastSeason && (
                                 <button
                                   type="button"
                                   disabled={respondingId === msg.id}
@@ -884,7 +920,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             'Testo messaggio modificato',
                             'Edited message text'
                           )}
-                          className="w-full min-w-[160px] rounded-lg border border-queens-sky bg-white px-2 py-1 text-xs text-queens-ink outline-none"
+                          className="w-full min-w-[160px] rounded-lg border border-queens-sky bg-white px-2 py-1 text-xs text-queens-ink outline-none dark:bg-slate-900 dark:text-slate-100"
                         />
                         <button
                           type="button"
@@ -930,96 +966,135 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
         )}
 
-        {/* Input testo puro */}
+        {/* Input testo puro (+ Toggle "Scrivi avviso" esclusivo per il Creatore del gruppo) */}
         <form
           onSubmit={handleSend}
-          className="mt-2.5 flex gap-2 border-t border-queens-border pt-2.5"
+          className="mt-2.5 space-y-1.5 border-t border-queens-border pt-2.5"
         >
-          <input
-            type="text"
-            disabled={!activeGroup || sending}
-            value={chatText}
-            onChange={(e) => {
-              setChatText(e.target.value);
-              if (chatWarning) setChatWarning(null);
-            }}
-            onPaste={handlePaste}
-            maxLength={1000}
-            placeholder={
-              activeGroup
-                ? tr(
-                    'Scrivi un messaggio (solo testo)...',
-                    'Write a message (text only)...'
-                  )
-                : tr('Seleziona un gruppo...', 'Select a group...')
-            }
-            aria-label={tr('Messaggio chat di gruppo', 'Group chat message')}
-            className="flex-1 rounded-xl border border-queens-border bg-queens-canvas/60 px-3 py-2 text-xs text-queens-ink outline-none transition focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40 disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={!activeGroup || sending || !chatText.trim()}
-            className="inline-flex items-center justify-center rounded-xl bg-queens-skyDeep px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-45"
-            aria-label={tr('Invia messaggio', 'Send message')}
-          >
-            <Send className="h-3.5 w-3.5" />
-          </button>
+          {isGroupCreator && (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-pressed={sendAsNotice}
+                onClick={() => setSendAsNotice((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
+                  sendAsNotice
+                    ? 'border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-500/60 dark:bg-amber-950/90 dark:text-amber-100'
+                    : 'border-queens-border bg-queens-canvas text-queens-muted hover:border-amber-300 hover:text-queens-ink'
+                }`}
+                title={tr(
+                  'Solo creatore del gruppo: invia come avviso raggruppato in Nascondi/Mostra avvisi',
+                  'Group creator only: send as a notice included in Hide/Show notices'
+                )}
+              >
+                <Megaphone className="h-3 w-3 shrink-0" />
+                <span>
+                  {sendAsNotice
+                    ? tr('📢 Modalità avviso attiva', '📢 Notice mode ON')
+                    : tr('Scrivi avviso', 'Post notice')}
+                </span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              disabled={!activeGroup || sending}
+              value={chatText}
+              onChange={(e) => {
+                setChatText(e.target.value);
+                if (chatWarning) setChatWarning(null);
+              }}
+              onPaste={handlePaste}
+              maxLength={1000}
+              placeholder={
+                !activeGroup
+                  ? tr('Seleziona un gruppo...', 'Select a group...')
+                  : sendAsNotice && isGroupCreator
+                  ? tr(
+                      'Scrivi un avviso per il gruppo...',
+                      'Write a notice for the group...'
+                    )
+                  : tr(
+                      'Scrivi un messaggio (solo testo)...',
+                      'Write a message (text only)...'
+                    )
+              }
+              aria-label={tr('Messaggio chat di gruppo', 'Group chat message')}
+              className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none transition disabled:opacity-50 ${
+                sendAsNotice && isGroupCreator
+                  ? 'border-amber-400 bg-amber-50/60 text-queens-ink focus:border-amber-500 dark:border-amber-500/60 dark:bg-slate-900 dark:text-slate-100'
+                  : 'border-queens-border bg-queens-canvas/60 text-queens-ink focus:border-queens-skyDeep focus:bg-white focus:ring-2 focus:ring-queens-sky/40 dark:bg-slate-900 dark:focus:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400'
+              }`}
+            />
+            <button
+              type="submit"
+              disabled={!activeGroup || sending || !chatText.trim()}
+              className="inline-flex items-center justify-center rounded-xl bg-queens-skyDeep px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#234994] disabled:opacity-45"
+              aria-label={tr('Invia messaggio', 'Send message')}
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </form>
       </section>
 
       {/* Modale conferma abbandono gruppo */}
-      <Modal
+      <ConfirmModal
         open={confirmLeaveOpen}
         onClose={() => setConfirmLeaveOpen(false)}
         title={tr('Abbandona gruppo', 'Leave group')}
-        subtitle={
-          activeGroup
-            ? `${tr('Gruppo', 'Group')}: ${activeGroup.name}`
-            : undefined
+        tone="danger"
+        loading={leaving}
+        confirmLabel={tr('Conferma e abbandona', 'Confirm & leave')}
+        onConfirm={handleConfirmLeave}
+        message={
+          <div>
+            <p>
+              {tr(
+                'Sei sicuro di voler abbandonare il gruppo ',
+                'Are you sure you want to leave the group '
+              )}
+              <strong>{activeGroup?.name}</strong>?{' '}
+              {tr(
+                'Non vedrai più la sua classifica né la chat finché non verrai invitato nuovamente.',
+                'You will no longer see its leaderboard or chat unless you are invited again.'
+              )}
+            </p>
+            {isGroupAdmin &&
+              activeGroup &&
+              (activeGroup.adminIds?.length ?? 1) <= 1 &&
+              activeGroup.memberIds.length > 1 && (
+                <p className="mt-2 text-xs text-queens-muted">
+                  {tr(
+                    "Nota: poiché sei l'unico amministratore rimasto nel gruppo, il ruolo di Amministratore del gruppo passerà automaticamente al partecipante più anziano rimasto.",
+                    'Note: since you are the only admin left in this group, the Group Admin role will automatically transfer to the longest-standing remaining member.'
+                  )}
+                </p>
+              )}
+          </div>
         }
-      >
-        <p className="text-sm text-queens-ink">
-          {tr(
-            'Sei sicuro di voler abbandonare il gruppo ',
-            'Are you sure you want to leave the group '
-          )}
-          <strong>{activeGroup?.name}</strong>?{' '}
-          {tr(
-            'Non vedrai più la sua classifica né la chat finché non verrai invitato nuovamente.',
-            'You will no longer see its leaderboard or chat unless you are invited again.'
-          )}
-          {isGroupAdmin &&
-            activeGroup &&
-            (activeGroup.adminIds?.length ?? 1) <= 1 &&
-            activeGroup.memberIds.length > 1 && (
-              <span className="mt-2 block text-xs text-queens-muted">
-                {tr(
-                  "Nota: poiché sei l'unico amministratore rimasto nel gruppo, il ruolo di Amministratore del gruppo passerà automaticamente al partecipante più anziano rimasto.",
-                  'Note: since you are the only admin left in this group, the Group Admin role will automatically transfer to the longest-standing remaining member.'
-                )}
-              </span>
+      />
+
+      {/* Modale conferma eliminazione singolo messaggio o avviso */}
+      <ConfirmModal
+        open={Boolean(confirmDeleteMsgId)}
+        onClose={() => setConfirmDeleteMsgId(null)}
+        title={tr('Elimina messaggio', 'Delete message')}
+        tone="danger"
+        loading={Boolean(deletingMsgId)}
+        confirmLabel={tr('Conferma elimina', 'Confirm delete')}
+        onConfirm={executeDeleteMessage}
+        message={
+          <p>
+            {tr(
+              'Sei sicuro di voler eliminare definitivamente questo messaggio? Nessun partecipante del gruppo potrà più vederlo.',
+              'Are you sure you want to permanently delete this message? No group member will be able to see it anymore.'
             )}
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setConfirmLeaveOpen(false)}
-            className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
-          >
-            {tr('Annulla', 'Cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={leaving}
-            onClick={handleConfirmLeave}
-            className="rounded-xl bg-queens-coralDeep px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-          >
-            {leaving
-              ? tr('Uscita...', 'Leaving...')
-              : tr('Conferma e abbandona', 'Confirm & leave')}
-          </button>
-        </div>
-      </Modal>
+          </p>
+        }
+      />
     </aside>
   );
 };

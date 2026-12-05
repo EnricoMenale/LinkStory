@@ -23,6 +23,12 @@ function createInProcessRepo(
       store.lookupUserByUsername(store.authenticateToken(token), username),
     searchUsers: async (token, query) =>
       store.searchUsersByUsername(store.authenticateToken(token), query),
+    listSeasons: async (token) => {
+      store.authenticateToken(token);
+      return store.listSeasons();
+    },
+    endCurrentSeason: async (token) =>
+      store.endCurrentSeason(store.authenticateToken(token)),
     listGames: async (token) => {
       store.authenticateToken(token);
       return store.listGames();
@@ -64,8 +70,12 @@ function createInProcessRepo(
       ),
     leaveGroup: async (token, groupId) =>
       store.leaveGroup(store.authenticateToken(token), groupId),
-    getGroupSnapshot: async (token, groupId) =>
-      store.getGroupSnapshot(store.authenticateToken(token), groupId),
+    getGroupSnapshot: async (token, groupId, seasonNumber) =>
+      store.getGroupSnapshot(
+        store.authenticateToken(token),
+        groupId,
+        seasonNumber
+      ),
     requestScoreEditPermission: async (token, groupId, note) =>
       store.requestScoreEditPermission(
         store.authenticateToken(token),
@@ -119,8 +129,13 @@ function createInProcessRepo(
         targetUserId,
         message
       ),
-    sendChatMessage: async (token, groupId, message) =>
-      store.sendChatMessage(store.authenticateToken(token), groupId, message),
+    sendChatMessage: async (token, groupId, message, asNotice) =>
+      store.sendChatMessage(
+        store.authenticateToken(token),
+        groupId,
+        message,
+        asNotice
+      ),
     editChatMessage: async (token, groupId, messageId, newMessage) =>
       store.editChatMessage(
         store.authenticateToken(token),
@@ -360,14 +375,15 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(screen.getByText(/\(modificato\)/i)).toBeInTheDocument();
     });
 
-    // 6. Marco (Admin del gruppo) vede la piccola tendina su avvisi e messaggi e può eliminarli singolarmente
+    // 6. Marco (Admin del gruppo) vede la piccola tendina su avvisi e messaggi e può eliminarli singolarmente con conferma
     const firstMenuTriggers = screen.getAllByRole('button', {
       name: /Opzioni messaggio/i,
     });
     expect(firstMenuTriggers.length).toBeGreaterThanOrEqual(5);
-    // Elimina il primo avviso punteggio
+    // Elimina il primo avviso punteggio confermando nella modale "Sei sicuro..."
     fireEvent.click(firstMenuTriggers[0]);
     fireEvent.click(screen.getByRole('menuitem', { name: /Elimina/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Conferma elimina/i }));
     await waitFor(() => {
       expect(
         screen.queryByText(
@@ -480,11 +496,12 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(screen.getAllByText('Super Team Queens').length).toBeGreaterThan(0);
     });
 
-    // Nomina Elena come Admin (primo pulsante "Nomina Admin")
+    // Nomina Elena come Admin confermando nella modale "Sei sicuro..."
     const promoteButtons = screen.getAllByRole('button', {
       name: /Nomina Admin/i,
     });
     fireEvent.click(promoteButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: /Conferma nomina/i }));
 
     await waitFor(() => {
       // Rimane solo 1 pulsante "Nomina Admin" (per Luca)
@@ -669,5 +686,118 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       ).toBeInTheDocument();
     });
     expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('gestisce Bonus +3 En Plein giornaliero, avvisi del creatore in chat e archivio Stagioni bloccato in sola lettura', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Campioni',
+      memberUsernames: [],
+    });
+
+    // Marco arriva 1° in tutti i 5 giochi oggi: 3 + 3 + 6 + 6 + 6 = 24 pt + 3 pt bonus = 27 pt!
+    for (const g of store.listGames()) {
+      store.awardPlacement(marco.user, group.id, g.id, marco.user.id, 1);
+    }
+
+    render(<App />);
+
+    // 1. Login come Marco (creatore del gruppo)
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('27 pt').length).toBeGreaterThan(0);
+      expect(screen.getByText(/🌟 \+3 bonus/i)).toBeInTheDocument();
+      expect(screen.getByText(/Stagione 1 \(attuale\)/i)).toBeInTheDocument();
+    });
+
+    // Marco (creatore) invia un avviso in chat: finisce nel blocco comprimibile "Nascondi avvisi"
+    fireEvent.click(screen.getByRole('button', { name: /Scrivi avviso/i }));
+    fireEvent.change(screen.getByLabelText(/Messaggio chat di gruppo/i), {
+      target: { value: 'Finale di stagione stasera!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Invia messaggio/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/📢 @marco_r: Finale di stagione stasera!/i)
+      ).toBeInTheDocument();
+      // 5 avvisi punteggio + 1 avviso bonus + 1 avviso creatore = 7 avvisi consecutivi nello stesso blocco!
+      expect(
+        screen.getByRole('button', { name: /Nascondi avvisi \(7\)/i })
+      ).toBeInTheDocument();
+    });
+
+    // Logout da Marco -> Login come Admin (689951) -> Termina Stagione 1 con conferma
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const adminUser = await screen.findByLabelText(/Username/i);
+    fireEvent.change(adminUser, { target: { value: 'Admin' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: '689951' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Termina Stagione 1/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Termina Stagione 1/i }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Conferma e avvia Stagione 2/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Stagione 2 \(attuale\)/i)).toBeInTheDocument();
+    });
+
+    // Rientra come Marco: siamo in Stagione 2 (0 pt), e aprendo Stagione 1 (conclusa) rivede 27 pt, vincitore nel banner e zero tasti modifica!
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const marcoUser2 = await screen.findByLabelText(/Username/i);
+    fireEvent.change(marcoUser2, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Stagione 2 \(attuale\)/i)).toBeInTheDocument();
+      expect(screen.queryByText('27 pt')).not.toBeInTheDocument();
+    });
+
+    // Seleziona Stagione 1 (conclusa) dalla tendina accanto al nome
+    fireEvent.click(screen.getByRole('button', { name: /Seleziona stagione/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Stagione 1 \(conclusa\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('27 pt').length).toBeGreaterThan(0);
+      expect(
+        screen.getByLabelText(/Banner congratulazioni primo classificato/i)
+          .textContent
+      ).toContain('Vincitore della Stagione 1');
+    });
+
+    // Anche entrando su Queens nella Stagione 1 conclusa, Marco (Admin gruppo) NON può modificare alcun punteggio!
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Stagione 1 conclusa \(sola lettura\)/i)
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('button', { name: /Primo posto/i })
+    ).not.toBeInTheDocument();
   });
 });
