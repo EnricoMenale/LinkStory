@@ -1517,10 +1517,10 @@ export const SeasonDeadlineModal: React.FC<SeasonDeadlineModalProps> = ({
       )}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <p className="text-xs leading-relaxed text-queens-muted">
+          <p className="text-xs leading-relaxed text-queens-muted">
           {tr(
-            `Imposta la data prevista di chiusura della Stagione ${seasonNumber}. Il banner rosso "Termine Stagione ${seasonNumber}: gg/mm/aaaa" sarà mostrato a tutti gli utenti.`,
-            `Set the scheduled end date for Season ${seasonNumber}. The red banner "Season ${seasonNumber} Ends: mm/dd/yyyy" will be visible to all users.`
+            `Imposta la data prevista di chiusura della Stagione ${seasonNumber}. Il badge "Termine Stagione ${seasonNumber}: gg/mm/aaaa" sarà mostrato a tutti gli utenti.`,
+            `Set the scheduled end date for Season ${seasonNumber}. The badge "Season ${seasonNumber} Ends: mm/dd/yyyy" will be visible to all users.`
           )}
         </p>
 
@@ -1529,7 +1529,7 @@ export const SeasonDeadlineModal: React.FC<SeasonDeadlineModalProps> = ({
             htmlFor="season-deadline-input"
             className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-queens-ink"
           >
-            <Calendar className="h-3.5 w-3.5 text-red-600" />
+            <Calendar className="h-3.5 w-3.5 text-queens-coralDeep" />
             <span>{tr('Data di scadenza', 'Deadline date')}</span>
           </label>
           <input
@@ -1574,7 +1574,7 @@ export const SeasonDeadlineModal: React.FC<SeasonDeadlineModalProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50"
+              className="rounded-xl bg-queens-coralDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
             >
               {submitting
                 ? tr('Salvataggio...', 'Saving...')

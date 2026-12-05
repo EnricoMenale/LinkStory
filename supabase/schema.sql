@@ -2525,3 +2525,6 @@ VALUES
   ('patches',  'Patches',  2, '/assets/games/patches.jpg',  '#BCDCA4', 4),
   ('zip',      'Zip',      2, '/assets/games/zip.png',      '#F4CC98', 5)
 ON CONFLICT (slug) DO NOTHING;
+
+-- Ricarica immediata della schema cache di PostgREST
+NOTIFY pgrst, 'reload schema';
