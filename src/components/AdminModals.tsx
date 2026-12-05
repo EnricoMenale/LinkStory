@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
   Check,
   Clock,
   Crown,
@@ -1427,6 +1428,161 @@ export const InvitationsInboxModal: React.FC<InvitationsInboxModalProps> = ({
           </button>
         </div>
       </div>
+    </Modal>
+  );
+};
+
+/* ============================================================================
+ * 6. MODALE ADMIN: IMPOSTA DATA FINE STAGIONE CORRENTE
+ * ========================================================================== */
+interface SeasonDeadlineModalProps {
+  open: boolean;
+  onClose: () => void;
+  seasonNumber: number;
+  currentDeadline?: string;
+  onSaveDeadline: (scheduledEndDate: string | null) => Promise<void>;
+}
+
+export const SeasonDeadlineModal: React.FC<SeasonDeadlineModalProps> = ({
+  open,
+  onClose,
+  seasonNumber,
+  currentDeadline,
+  onSaveDeadline,
+}) => {
+  const { tr } = usePreferences();
+  const [dateValue, setDateValue] = useState(currentDeadline ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDateValue(currentDeadline ?? '');
+      setError(null);
+    }
+  }, [open, currentDeadline]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const clean = dateValue.trim();
+    if (!clean) {
+      setError(
+        tr(
+          'Seleziona una data di scadenza oppure clicca "Rimuovi data".',
+          'Select a deadline date or click "Remove date".'
+        )
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onSaveDeadline(clean);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile salvare la data.', 'Unable to save date.')
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleClear = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onSaveDeadline(null);
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : tr('Impossibile rimuovere la data.', 'Unable to remove date.')
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={tr(
+        `Data fine Stagione ${seasonNumber}`,
+        `Season ${seasonNumber} End Date`
+      )}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <p className="text-xs leading-relaxed text-queens-muted">
+          {tr(
+            `Imposta la data prevista di chiusura della Stagione ${seasonNumber}. Il banner rosso "Termine Stagione ${seasonNumber}: gg/mm/aaaa" sarà mostrato a tutti gli utenti.`,
+            `Set the scheduled end date for Season ${seasonNumber}. The red banner "Season ${seasonNumber} Ends: mm/dd/yyyy" will be visible to all users.`
+          )}
+        </p>
+
+        <div>
+          <label
+            htmlFor="season-deadline-input"
+            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-queens-ink"
+          >
+            <Calendar className="h-3.5 w-3.5 text-red-600" />
+            <span>{tr('Data di scadenza', 'Deadline date')}</span>
+          </label>
+          <input
+            id="season-deadline-input"
+            type="date"
+            value={dateValue}
+            onChange={(e) => setDateValue(e.target.value)}
+            className="w-full rounded-xl border border-queens-border bg-queens-canvas px-3 py-2 text-sm font-semibold text-queens-ink outline-none focus:border-queens-sky"
+          />
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl border border-queens-coral/50 bg-queens-coralSoft px-3 py-2 text-xs text-queens-coralDeep">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {currentDeadline ? (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleClear()}
+              className="rounded-xl border border-queens-coral/60 bg-queens-coralSoft px-3 py-2 text-xs font-bold text-queens-coralDeep transition hover:opacity-90 disabled:opacity-50"
+            >
+              {tr('Rimuovi data', 'Remove date')}
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-ink hover:bg-queens-canvas disabled:opacity-50"
+            >
+              {tr('Annulla', 'Cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50"
+            >
+              {submitting
+                ? tr('Salvataggio...', 'Saving...')
+                : tr('Salva data', 'Save date')}
+            </button>
+          </div>
+        </div>
+      </form>
     </Modal>
   );
 };

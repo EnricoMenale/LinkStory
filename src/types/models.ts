@@ -37,6 +37,7 @@ export interface Season {
   status: 'active' | 'completed';
   startedAt: string;
   endedAt?: string;
+  scheduledEndDate?: string;
 }
 
 export interface ScoreEntry {

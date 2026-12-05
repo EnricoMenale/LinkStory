@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import {
   Archive,
+  Calendar,
   Clock,
   Crown,
   Flag,
@@ -37,6 +38,7 @@ import {
   CreateGroupModal,
   InvitationsInboxModal,
   ManageGroupMembersModal,
+  SeasonDeadlineModal,
 } from './components/AdminModals';
 import { isGroupAdminUser } from './lib/constants';
 import { PreferencesProvider, usePreferences } from './lib/preferences';
@@ -118,6 +120,7 @@ function AppInner() {
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [endSeasonConfirmOpen, setEndSeasonConfirmOpen] = useState(false);
   const [endingSeason, setEndingSeason] = useState(false);
+  const [seasonDeadlineOpen, setSeasonDeadlineOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [manageMembersOpen, setManageMembersOpen] = useState(false);
   const [invitationsOpen, setInvitationsOpen] = useState(false);
@@ -143,7 +146,39 @@ function AppInner() {
     return snapshot?.currentSeasonNumber ?? 1;
   }, [seasons, snapshot?.currentSeasonNumber]);
 
+  const currentSeasonObj = useMemo(
+    () => seasons.find((s) => s.number === currentSeasonNumber) ?? null,
+    [seasons, currentSeasonNumber]
+  );
+
+  const displayedSeasonObj = useMemo(
+    () => seasons.find((s) => s.number === selectedSeason) ?? currentSeasonObj,
+    [seasons, selectedSeason, currentSeasonObj]
+  );
+
   const isPastSeason = selectedSeason < currentSeasonNumber;
+
+  const seasonDeadlineBanner = useMemo(() => {
+    const target = displayedSeasonObj;
+    if (!target?.scheduledEndDate) return null;
+    const parts = target.scheduledEndDate.split('-');
+    if (parts.length !== 3) return null;
+    const [yyyy, mm, dd] = parts;
+    const formattedDate =
+      lang === 'en' ? `${mm}/${dd}/${yyyy}` : `${dd}/${mm}/${yyyy}`;
+    const label = tr(
+      `Termine Stagione ${target.number}: ${formattedDate}`,
+      `Season ${target.number} Ends: ${formattedDate}`
+    );
+    return (
+      <div
+        role="status"
+        className="inline-flex items-center justify-center rounded bg-[#FF2A00] px-3.5 py-1 text-xs sm:text-sm font-extrabold tracking-tight text-black shadow-sm"
+      >
+        {label}
+      </div>
+    );
+  }, [displayedSeasonObj, lang, tr]);
 
   const selectMobileTab = useCallback(
     (nextTab: MobileTab, smooth = true) => {
@@ -685,6 +720,29 @@ function AppInner() {
     }
   };
 
+  const handleSaveSeasonDeadline = async (scheduledEndDate: string | null) => {
+    if (!token) return;
+    const updated = await repo.setSeasonDeadline(token, scheduledEndDate);
+    setSeasons((prev) => {
+      const idx = prev.findIndex((s) => s.number === updated.number);
+      if (idx === -1) return [...prev, updated];
+      const next = [...prev];
+      next[idx] = updated;
+      return next;
+    });
+    showToast(
+      updated.scheduledEndDate
+        ? tr(
+            `Data fine Stagione ${updated.number} salvata!`,
+            `Season ${updated.number} end date saved!`
+          )
+        : tr(
+            `Data fine Stagione ${updated.number} rimossa.`,
+            `Season ${updated.number} end date removed.`
+          )
+    );
+  };
+
   // ==================== HANDLERS REAZIONI & COMMENTI ====================
   const handleToggleReaction = async (targetUserId: string, emoji: string) => {
     if (!token || !activeGroupId || isPastSeason) return;
@@ -941,7 +999,22 @@ function AppInner() {
                     )}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSeasonDeadlineOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-black shadow-sm transition hover:bg-amber-400"
+                >
+                  <Calendar className="h-4 w-4" />
+                  <span>
+                    {tr('Data Fine Stagione', 'Season End Date')}
+                  </span>
+                </button>
               </div>
+              {seasonDeadlineBanner && (
+                <div className="w-full flex justify-end">
+                  {seasonDeadlineBanner}
+                </div>
+              )}
             </div>
 
             <div className="mt-5">
@@ -1092,7 +1165,10 @@ function AppInner() {
                     </div>
                   </div>
 
-                  {activeGame && activeGroup && (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {seasonDeadlineBanner}
+
+                    {activeGame && activeGroup && (
                     <div>
                       {isPastSeason ? (
                         <span className="inline-flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-3 py-1.5 text-xs font-bold text-queens-muted">
@@ -1159,6 +1235,7 @@ function AppInner() {
                       )}
                     </div>
                   )}
+                  </div>
                 </div>
 
                 {!activeGroup ? (
@@ -1311,6 +1388,14 @@ function AppInner() {
         open={addUserOpen}
         onClose={() => setAddUserOpen(false)}
         onCreateUser={handleAdminCreateUser}
+      />
+
+      <SeasonDeadlineModal
+        open={seasonDeadlineOpen}
+        onClose={() => setSeasonDeadlineOpen(false)}
+        seasonNumber={currentSeasonNumber}
+        currentDeadline={currentSeasonObj?.scheduledEndDate}
+        onSaveDeadline={handleSaveSeasonDeadline}
       />
 
       <ConfirmModal

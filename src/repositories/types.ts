@@ -34,6 +34,7 @@ export interface LinkStoryRepository {
   // Seasons & Games
   listSeasons(token: string): Promise<Season[]>;
   endCurrentSeason(token: string): Promise<Season>;
+  setSeasonDeadline(token: string, scheduledEndDate: string | null): Promise<Season>;
   listGames(token: string): Promise<Game[]>;
   createGame(token: string, input: CreateGameInput): Promise<Game>;
 

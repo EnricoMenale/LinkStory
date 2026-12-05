@@ -109,8 +109,12 @@ CREATE TABLE IF NOT EXISTS public.seasons (
   number INTEGER PRIMARY KEY CHECK (number >= 1),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
   started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  ended_at TIMESTAMPTZ
+  ended_at TIMESTAMPTZ,
+  scheduled_end_date DATE
 );
+
+ALTER TABLE public.seasons
+  ADD COLUMN IF NOT EXISTS scheduled_end_date DATE;
 
 INSERT INTO public.seasons (number, status)
 VALUES (1, 'active')
@@ -770,7 +774,11 @@ BEGIN
           'number', s.number,
           'status', s.status,
           'startedAt', s.started_at,
-          'endedAt', s.ended_at
+          'endedAt', s.ended_at,
+          'scheduledEndDate', CASE
+            WHEN s.scheduled_end_date IS NOT NULL THEN to_char(s.scheduled_end_date, 'YYYY-MM-DD')
+            ELSE NULL
+          END
         ) ORDER BY s.number ASC
       )
       FROM public.seasons s
@@ -837,7 +845,60 @@ BEGIN
     'number', v_next.number,
     'status', v_next.status,
     'startedAt', v_next.started_at,
-    'endedAt', v_next.ended_at
+    'endedAt', v_next.ended_at,
+    'scheduledEndDate', CASE
+      WHEN v_next.scheduled_end_date IS NOT NULL THEN to_char(v_next.scheduled_end_date, 'YYYY-MM-DD')
+      ELSE NULL
+    END
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_set_season_deadline(
+  p_token TEXT,
+  p_scheduled_end_date TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_curr INTEGER;
+  v_clean TEXT := NULLIF(btrim(COALESCE(p_scheduled_end_date, '')), '');
+  v_date DATE;
+  v_updated public.seasons;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  IF v_clean IS NOT NULL THEN
+    IF v_clean !~ '^\d{4}-\d{2}-\d{2}$' THEN
+      RAISE EXCEPTION 'Formato data non valido. Usa YYYY-MM-DD.';
+    END IF;
+    v_date := to_date(v_clean, 'YYYY-MM-DD');
+  ELSE
+    v_date := NULL;
+  END IF;
+
+  v_curr := public._ls_current_season_number();
+
+  UPDATE public.seasons
+  SET scheduled_end_date = v_date
+  WHERE number = v_curr
+  RETURNING * INTO v_updated;
+
+  RETURN jsonb_build_object(
+    'number', v_updated.number,
+    'status', v_updated.status,
+    'startedAt', v_updated.started_at,
+    'endedAt', v_updated.ended_at,
+    'scheduledEndDate', CASE
+      WHEN v_updated.scheduled_end_date IS NOT NULL THEN to_char(v_updated.scheduled_end_date, 'YYYY-MM-DD')
+      ELSE NULL
+    END
   );
 END;
 $$;
@@ -2392,6 +2453,7 @@ GRANT EXECUTE ON FUNCTION public.ls_lookup_user(TEXT, TEXT) TO anon, authenticat
 GRANT EXECUTE ON FUNCTION public.ls_search_users(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_seasons(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_end_season(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_set_season_deadline(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_games(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_create_game(TEXT, TEXT, INTEGER, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_groups(TEXT) TO anon, authenticated;

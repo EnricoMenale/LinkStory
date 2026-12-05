@@ -114,6 +114,21 @@ export class LocalApiRepository implements LinkStoryRepository {
     return res.season;
   }
 
+  async setSeasonDeadline(
+    token: string,
+    scheduledEndDate: string | null
+  ): Promise<Season> {
+    const res = await apiRequest<{ season: Season }>(
+      '/api/seasons/current/deadline',
+      {
+        method: 'PUT',
+        token,
+        body: { scheduledEndDate },
+      }
+    );
+    return res.season;
+  }
+
   async listGames(token: string): Promise<Game[]> {
     const res = await apiRequest<{ games: Game[] }>('/api/games', { token });
     return res.games;

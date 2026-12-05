@@ -532,6 +532,35 @@ export class LocalJsonStore {
     return { ...nextSeason };
   }
 
+  public setSeasonDeadline(
+    actor: User,
+    scheduledEndDate: string | null
+  ): Season {
+    this.requireSystemAdmin(actor);
+    const active = this.db.seasons.find((s) => s.status === 'active');
+    if (!active) {
+      throw new AppError('Nessuna stagione attiva trovata.', 404);
+    }
+    const clean = (scheduledEndDate ?? '').trim();
+    if (!clean) {
+      delete active.scheduledEndDate;
+    } else {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+        throw new AppError(
+          'Formato data non valido. Usa YYYY-MM-DD.',
+          400
+        );
+      }
+      const parsed = new Date(`${clean}T00:00:00Z`);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new AppError('Data di scadenza non valida.', 400);
+      }
+      active.scheduledEndDate = clean;
+    }
+    this.persist();
+    return { ...active };
+  }
+
   public listGames(): Game[] {
     return [...this.db.games].sort((a, b) => a.sortOrder - b.sortOrder);
   }

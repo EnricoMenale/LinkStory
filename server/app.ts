@@ -125,6 +125,19 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
+  app.put(
+    '/api/seasons/current/deadline',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const raw = req.body?.scheduledEndDate;
+      const season = store.setSeasonDeadline(
+        actor,
+        typeof raw === 'string' ? raw : null
+      );
+      res.json({ season, seasons: store.listSeasons() });
+    })
+  );
+
   app.get(
     '/api/games',
     wrap((req, res) => {

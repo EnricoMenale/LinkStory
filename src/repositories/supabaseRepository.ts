@@ -93,6 +93,16 @@ export class SupabaseRepository implements LinkStoryRepository {
     return this.rpc<Season>('ls_end_season', { p_token: token });
   }
 
+  async setSeasonDeadline(
+    token: string,
+    scheduledEndDate: string | null
+  ): Promise<Season> {
+    return this.rpc<Season>('ls_set_season_deadline', {
+      p_token: token,
+      p_scheduled_end_date: scheduledEndDate,
+    });
+  }
+
   async listGames(token: string): Promise<Game[]> {
     return this.rpc<Game[]>('ls_list_games', { p_token: token });
   }

@@ -29,6 +29,8 @@ function createInProcessRepo(
     },
     endCurrentSeason: async (token) =>
       store.endCurrentSeason(store.authenticateToken(token)),
+    setSeasonDeadline: async (token, scheduledEndDate) =>
+      store.setSeasonDeadline(store.authenticateToken(token), scheduledEndDate),
     listGames: async (token) => {
       store.authenticateToken(token);
       return store.listGames();
@@ -884,6 +886,70 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
         screen.getByText(
           '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
         )
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('permette all Admin di impostare la data di fine stagione e mostra il banner rosso ovunque', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    store.createGroup(marco.user, {
+      name: 'Gruppo Deadline',
+      memberUsernames: [],
+    });
+
+    render(<App />);
+
+    // Login come Admin
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'Admin' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: '689951' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Data Fine Stagione/i })
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Data Fine Stagione/i }));
+    fireEvent.change(screen.getByLabelText(/Data di scadenza/i), {
+      target: { value: '2026-12-31' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Salva data/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Termine Stagione 1: 31/12/2026')
+      ).toBeInTheDocument();
+    });
+
+    // Logout e login come Marco: vede il banner rosso in Classifica Generale e nei singoli giochi
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userInput = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userInput, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Termine Stagione 1: 31/12/2026')
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+    await waitFor(() => {
+      expect(
+        screen.getByText('Termine Stagione 1: 31/12/2026')
       ).toBeInTheDocument();
     });
   });
