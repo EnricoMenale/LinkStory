@@ -840,6 +840,7 @@ function AppInner() {
       games,
       scores: snapshot?.scores ?? [],
       bonusScores: snapshot?.bonusScores ?? [],
+      daysFirstByUserId: snapshot?.daysFirstByScope?.[activeView] ?? {},
       activeView,
       selectedGameIds,
     });

@@ -367,4 +367,52 @@ describe('LocalJsonStore: Podio 3/2/1 & 6/4/2, Parimerito, Chat @username + Modi
     expect(archivedS1.scores).toHaveLength(5);
     expect(archivedS1.bonusScores[0].bonusPoints).toBe(3);
   });
+
+  it('azzera le reazioni al cambio punteggio mantenendo i commenti, e calcola i giorni al 1° posto (soglia 09:00)', () => {
+    const alice = store.register({
+      firstName: 'Alice',
+      lastName: 'Verdi',
+      username: 'alice_v',
+      password: 'password123',
+    }).user;
+    const bob = store.register({
+      firstName: 'Bob',
+      lastName: 'Neri',
+      username: 'bob_neri',
+      password: 'password123',
+    }).user;
+
+    const group = store.createGroup(alice, {
+      name: 'Gruppo Reazioni',
+      memberUsernames: ['bob_neri'],
+    });
+    store.respondGroupInvitation(
+      bob,
+      store.listMyPendingInvitations(bob)[0].id,
+      'accept'
+    );
+
+    // Alice segna 6 pt su Queens -> è 1ª oggi sia su Queens sia in Generale
+    store.awardPlacement(alice, group.id, 'game-queens', alice.id, 1);
+
+    // Bob reagisce con 😂 sia su Generale che su Queens, e lascia un commento su Generale
+    store.toggleReaction(bob, group.id, 'overall', alice.id, '😂');
+    store.toggleReaction(bob, group.id, 'game-queens', alice.id, '🔥');
+    store.addComment(bob, group.id, 'overall', alice.id, 'Ottimo punteggio!');
+
+    const snapBefore = store.getGroupSnapshot(alice, group.id);
+    expect(snapBefore.reactions).toHaveLength(2);
+    expect(snapBefore.comments).toHaveLength(1);
+    expect(snapBefore.daysFirstByScope?.overall?.[alice.id]).toBe(1);
+    expect(snapBefore.daysFirstByScope?.['game-queens']?.[alice.id]).toBe(1);
+    expect(snapBefore.daysFirstByScope?.overall?.[bob.id] ?? 0).toBe(0);
+
+    // Aggiornamento del punteggio di Alice su Queens (6 -> 12): le reazioni spariscono, il commento resta!
+    store.awardPlacement(alice, group.id, 'game-queens', alice.id, 1);
+
+    const snapAfter = store.getGroupSnapshot(alice, group.id);
+    expect(snapAfter.reactions).toHaveLength(0);
+    expect(snapAfter.comments).toHaveLength(1);
+    expect(snapAfter.comments[0].message).toBe('Ottimo punteggio!');
+  });
 });

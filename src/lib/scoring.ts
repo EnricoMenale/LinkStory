@@ -101,6 +101,7 @@ export interface ComputeLeaderboardParams {
   games: Game[];
   scores: ScoreEntry[];
   bonusScores?: BonusScoreEntry[];
+  daysFirstByUserId?: Record<string, number>;
   /** 'overall' per Classifica Generale, oppure game.id per singolo gioco */
   activeView: 'overall' | string;
   /** Usato solo quando activeView === 'overall' */
@@ -112,6 +113,7 @@ export function computeLeaderboard({
   games,
   scores,
   bonusScores = [],
+  daysFirstByUserId = {},
   activeView,
   selectedGameIds,
 }: ComputeLeaderboardParams): LeaderboardRow[] {
@@ -163,6 +165,7 @@ export function computeLeaderboard({
       fullName: getDisplayName(user),
       points,
       bonusPoints,
+      daysFirst: Math.max(0, daysFirstByUserId[user.id] ?? 0),
       wins,
       seconds,
       thirds,

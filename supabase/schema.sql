@@ -184,6 +184,22 @@ CREATE TABLE IF NOT EXISTS public.daily_sweep_bonuses (
   PRIMARY KEY (group_id, season_number, day_date, user_id)
 );
 
+-- Snapshot cumulativo giornaliero per calcolare i giorni trascorsi al 1° posto (giorno gioco inizia alle 09:00 Europe/Rome)
+CREATE TABLE IF NOT EXISTS public.daily_score_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 1,
+  game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  puzzle_day DATE NOT NULL,
+  points INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (group_id, season_number, game_id, user_id, puzzle_day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_snapshots_lookup
+  ON public.daily_score_snapshots (group_id, season_number, game_id, user_id, puzzle_day DESC);
+
 CREATE TABLE IF NOT EXISTS public.score_reactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
@@ -903,6 +919,16 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public._ls_puzzle_day(
+  p_ts TIMESTAMPTZ DEFAULT NOW()
+)
+RETURNS DATE
+LANGUAGE SQL
+IMMUTABLE
+AS $$
+  SELECT (p_ts AT TIME ZONE 'Europe/Rome' - INTERVAL '9 hours')::DATE;
+$$;
+
 CREATE OR REPLACE FUNCTION public._ls_check_and_award_daily_sweep(
   p_actor public.users,
   p_group_id UUID,
@@ -916,7 +942,7 @@ SECURITY DEFINER
 SET search_path = public, extensions
 AS $$
 DECLARE
-  v_today DATE := (NOW() AT TIME ZONE 'Europe/Rome')::DATE;
+  v_today DATE := public._ls_puzzle_day(NOW());
   v_total_games INTEGER;
   v_won_today INTEGER;
 BEGIN
@@ -1569,6 +1595,180 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public._ls_compute_days_first_by_scope(
+  p_group_id UUID,
+  p_season_number INTEGER
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_season public.seasons;
+  v_start_day DATE;
+  v_end_day DATE;
+  v_is_active BOOLEAN;
+  v_result JSONB;
+BEGIN
+  SELECT * INTO v_season FROM public.seasons WHERE number = p_season_number;
+
+  SELECT MIN(day_val) INTO v_start_day
+  FROM (
+    SELECT MIN(puzzle_day) AS day_val
+    FROM public.daily_score_snapshots
+    WHERE group_id = p_group_id AND season_number = p_season_number
+    UNION ALL
+    SELECT MIN(day_date) AS day_val
+    FROM public.daily_sweep_bonuses
+    WHERE group_id = p_group_id AND season_number = p_season_number
+    UNION ALL
+    SELECT MIN(public._ls_puzzle_day(updated_at)) AS day_val
+    FROM public.scores
+    WHERE group_id = p_group_id AND season_number = p_season_number AND points > 0
+  ) t;
+
+  IF v_start_day IS NULL THEN
+    RETURN '{}'::jsonb;
+  END IF;
+
+  v_is_active := (v_season.status IS NULL OR v_season.status = 'active');
+  v_end_day := CASE
+    WHEN NOT v_is_active AND v_season.ended_at IS NOT NULL THEN
+      GREATEST(v_start_day, public._ls_puzzle_day(v_season.ended_at))
+    ELSE
+      GREATEST(v_start_day, public._ls_puzzle_day(NOW()))
+  END;
+
+  WITH days AS (
+    SELECT gs::date AS day
+    FROM generate_series(v_start_day, v_end_day, '1 day'::interval) gs
+  ),
+  playable AS (
+    SELECT gm.user_id
+    FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND u.role <> 'admin'
+  ),
+  game_daily AS (
+    SELECT
+      d.day,
+      g.id AS game_id,
+      p.user_id,
+      CASE
+        WHEN v_is_active AND d.day = v_end_day THEN
+          COALESCE(
+            (
+              SELECT s.points
+              FROM public.scores s
+              WHERE s.group_id = p_group_id
+                AND s.season_number = p_season_number
+                AND s.game_id = g.id
+                AND s.user_id = p.user_id
+              LIMIT 1
+            ),
+            COALESCE(
+              (
+                SELECT ds.points
+                FROM public.daily_score_snapshots ds
+                WHERE ds.group_id = p_group_id
+                  AND ds.season_number = p_season_number
+                  AND ds.game_id = g.id
+                  AND ds.user_id = p.user_id
+                  AND ds.puzzle_day <= d.day
+                ORDER BY ds.puzzle_day DESC
+                LIMIT 1
+              ),
+              0
+            )
+          )
+        ELSE
+          COALESCE(
+            (
+              SELECT ds.points
+              FROM public.daily_score_snapshots ds
+              WHERE ds.group_id = p_group_id
+                AND ds.season_number = p_season_number
+                AND ds.game_id = g.id
+                AND ds.user_id = p.user_id
+                AND ds.puzzle_day <= d.day
+              ORDER BY ds.puzzle_day DESC
+              LIMIT 1
+            ),
+            0
+          )
+      END AS pts
+    FROM days d
+    CROSS JOIN public.games g
+    CROSS JOIN playable p
+  ),
+  game_ranked AS (
+    SELECT
+      day,
+      game_id,
+      user_id,
+      pts,
+      RANK() OVER (PARTITION BY day, game_id ORDER BY pts DESC) AS rk
+    FROM game_daily
+  ),
+  game_counts AS (
+    SELECT game_id::text AS scope, user_id, COUNT(*)::integer AS cnt
+    FROM game_ranked
+    WHERE pts > 0 AND rk = 1
+    GROUP BY game_id, user_id
+  ),
+  overall_daily AS (
+    SELECT
+      gd.day,
+      gd.user_id,
+      (
+        SUM(gd.pts) + COALESCE(
+          (
+            SELECT SUM(b.points)
+            FROM public.daily_sweep_bonuses b
+            WHERE b.group_id = p_group_id
+              AND b.season_number = p_season_number
+              AND b.user_id = gd.user_id
+              AND b.day_date <= gd.day
+          ),
+          0
+        )
+      )::integer AS total_pts
+    FROM game_daily gd
+    GROUP BY gd.day, gd.user_id
+  ),
+  overall_ranked AS (
+    SELECT
+      day,
+      user_id,
+      total_pts,
+      RANK() OVER (PARTITION BY day ORDER BY total_pts DESC) AS rk
+    FROM overall_daily
+  ),
+  overall_counts AS (
+    SELECT 'overall'::text AS scope, user_id, COUNT(*)::integer AS cnt
+    FROM overall_ranked
+    WHERE total_pts > 0 AND rk = 1
+    GROUP BY user_id
+  ),
+  all_counts AS (
+    SELECT * FROM game_counts
+    UNION ALL
+    SELECT * FROM overall_counts
+  ),
+  scope_objs AS (
+    SELECT scope, jsonb_object_agg(user_id::text, cnt) AS user_map
+    FROM all_counts
+    GROUP BY scope
+  )
+  SELECT COALESCE(jsonb_object_agg(scope, user_map), '{}'::jsonb)
+  INTO v_result
+  FROM scope_objs;
+
+  RETURN COALESCE(v_result, '{}'::jsonb);
+END;
+$$;
+
 DROP FUNCTION IF EXISTS public.ls_get_group_snapshot(TEXT, UUID);
 
 CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(
@@ -1760,7 +1960,8 @@ BEGIN
         '[]'::jsonb
       )
       ELSE '[]'::jsonb
-    END
+    END,
+    'daysFirstByScope', public._ls_compute_days_first_by_scope(p_group_id, v_target_season)
   );
 END;
 $$;
@@ -1983,7 +2184,18 @@ BEGIN
         ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
       'score_notice'
     );
+
+    DELETE FROM public.score_reactions
+    WHERE group_id = p_group_id
+      AND season_number = v_season
+      AND target_user_id = p_target_user_id
+      AND game_id IN (p_game_id::text, 'overall');
   END IF;
+
+  INSERT INTO public.daily_score_snapshots (group_id, season_number, game_id, user_id, puzzle_day, points, updated_at)
+  VALUES (p_group_id, v_season, p_game_id, p_target_user_id, public._ls_puzzle_day(NOW()), v_score.points, NOW())
+  ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+  DO UPDATE SET points = EXCLUDED.points, updated_at = NOW();
 
   IF p_place = 1 THEN
     PERFORM public._ls_check_and_award_daily_sweep(v_actor, p_group_id, v_season, v_target, p_game_id);
@@ -2108,7 +2320,18 @@ BEGIN
             ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
           'score_notice'
         );
+
+        DELETE FROM public.score_reactions
+        WHERE group_id = p_group_id
+          AND season_number = v_season
+          AND target_user_id = v_rec.user_id
+          AND game_id IN (p_game_id::text, 'overall');
       END IF;
+
+      INSERT INTO public.daily_score_snapshots (group_id, season_number, game_id, user_id, puzzle_day, points, updated_at)
+      VALUES (p_group_id, v_season, p_game_id, v_rec.user_id, public._ls_puzzle_day(NOW()), v_score.points, NOW())
+      ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+      DO UPDATE SET points = EXCLUDED.points, updated_at = NOW();
 
       IF v_effective_rank = 1 THEN
         PERFORM public._ls_check_and_award_daily_sweep(v_actor, p_group_id, v_season, v_target, p_game_id);
@@ -2156,7 +2379,7 @@ DECLARE
   v_actor public.users := public._ls_resolve_session(p_token);
   v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
   v_season INTEGER := public._ls_current_season_number();
-  v_today DATE := (NOW() AT TIME ZONE 'Europe/Rome')::DATE;
+  v_today DATE := public._ls_puzzle_day(NOW());
   v_game public.games;
   v_target public.users;
   v_score public.scores;
@@ -2216,7 +2439,18 @@ BEGIN
         ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
       'score_notice'
     );
+
+    DELETE FROM public.score_reactions
+    WHERE group_id = p_group_id
+      AND season_number = v_season
+      AND target_user_id = p_target_user_id
+      AND game_id IN (p_game_id::text, 'overall');
   END IF;
+
+  INSERT INTO public.daily_score_snapshots (group_id, season_number, game_id, user_id, puzzle_day, points, updated_at)
+  VALUES (p_group_id, v_season, p_game_id, p_target_user_id, v_today, v_score.points, NOW())
+  ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+  DO UPDATE SET points = EXCLUDED.points, updated_at = NOW();
 
   RETURN jsonb_build_object(
     'id', v_score.id,
@@ -2525,6 +2759,105 @@ VALUES
   ('patches',  'Patches',  2, '/assets/games/patches.jpg',  '#BCDCA4', 4),
   ('zip',      'Zip',      2, '/assets/games/zip.png',      '#F4CC98', 5)
 ON CONFLICT (slug) DO NOTHING;
+
+-- Backfill idempotente degli snapshot giornalieri dagli avvisi in chat (es. gruppo UNIPI / UniPisa) e dai punteggi attuali
+DO $$
+DECLARE
+  v_msg RECORD;
+  v_match TEXT[];
+  v_user_id UUID;
+  v_game_id UUID;
+  v_day DATE;
+  v_pts INTEGER;
+BEGIN
+  FOR v_msg IN
+    SELECT cm.group_id, cm.message, cm.created_at
+    FROM public.chat_messages cm
+    WHERE cm.kind = 'score_notice'
+    ORDER BY cm.created_at ASC
+  LOOP
+    v_day := public._ls_puzzle_day(v_msg.created_at);
+    v_match := regexp_match(
+      v_msg.message,
+      '^@\S+\s+ha modificato il punteggio di\s+(.+?)\s+\((.+?)\)\s+da\s+(\d+)\s+a\s+(\d+)$'
+    );
+
+    IF v_match IS NOT NULL THEN
+      v_pts := v_match[4]::INTEGER;
+
+      SELECT gm.user_id INTO v_user_id
+      FROM public.group_members gm
+      JOIN public.users u ON u.id = gm.user_id
+      WHERE gm.group_id = v_msg.group_id
+        AND u.role <> 'admin'
+        AND LOWER(btrim(u.first_name || ' ' || u.last_name)) = LOWER(btrim(v_match[1]))
+      LIMIT 1;
+
+      SELECT g.id INTO v_game_id
+      FROM public.games g
+      WHERE LOWER(g.name) = LOWER(btrim(v_match[2]))
+      LIMIT 1;
+
+      IF v_user_id IS NOT NULL AND v_game_id IS NOT NULL THEN
+        INSERT INTO public.daily_score_snapshots (
+          group_id, season_number, game_id, user_id, puzzle_day, points, updated_at
+        )
+        VALUES (
+          v_msg.group_id, 1, v_game_id, v_user_id, v_day, v_pts, v_msg.created_at
+        )
+        ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+        DO UPDATE SET
+          points = EXCLUDED.points,
+          updated_at = GREATEST(public.daily_score_snapshots.updated_at, EXCLUDED.updated_at)
+        WHERE EXCLUDED.updated_at >= public.daily_score_snapshots.updated_at;
+      END IF;
+    ELSE
+      v_match := regexp_match(
+        v_msg.message,
+        '^🌟 Bonus En Plein!\s+(.+?)\s+è arrivato 1° in tutti i giochi di oggi e riceve \+(\d+) punti bonus!$'
+      );
+      IF v_match IS NOT NULL THEN
+        v_pts := v_match[2]::INTEGER;
+        SELECT gm.user_id INTO v_user_id
+        FROM public.group_members gm
+        JOIN public.users u ON u.id = gm.user_id
+        WHERE gm.group_id = v_msg.group_id
+          AND u.role <> 'admin'
+          AND LOWER(btrim(u.first_name || ' ' || u.last_name)) = LOWER(btrim(v_match[1]))
+        LIMIT 1;
+
+        IF v_user_id IS NOT NULL THEN
+          INSERT INTO public.daily_sweep_bonuses (group_id, season_number, day_date, user_id, points, created_at)
+          VALUES (v_msg.group_id, 1, v_day, v_user_id, v_pts, v_msg.created_at)
+          ON CONFLICT DO NOTHING;
+        END IF;
+      END IF;
+    END IF;
+  END LOOP;
+
+  -- Fallback per eventuali punteggi attuali privi di snapshot (es. avvisi eliminati)
+  INSERT INTO public.daily_score_snapshots (
+    group_id, season_number, game_id, user_id, puzzle_day, points, updated_at
+  )
+  SELECT
+    s.group_id,
+    s.season_number,
+    s.game_id,
+    s.user_id,
+    public._ls_puzzle_day(s.updated_at),
+    s.points,
+    s.updated_at
+  FROM public.scores s
+  WHERE s.points > 0
+    AND NOT EXISTS (
+      SELECT 1 FROM public.daily_score_snapshots d
+      WHERE d.group_id = s.group_id
+        AND d.season_number = s.season_number
+        AND d.game_id = s.game_id
+        AND d.user_id = s.user_id
+    )
+  ON CONFLICT DO NOTHING;
+END $$;
 
 -- Ricarica immediata della schema cache di PostgREST
 NOTIFY pgrst, 'reload schema';

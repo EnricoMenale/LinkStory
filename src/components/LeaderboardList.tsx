@@ -500,24 +500,42 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                 })}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenInteractions(row)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-queens-border bg-queens-canvas px-2.5 py-1 text-xs font-semibold text-queens-muted transition hover:border-queens-sky hover:bg-queens-skySoft hover:text-queens-skyDeep"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                <span>
-                  {rowComments.length > 0
-                    ? `${rowComments.length} ${
-                        rowComments.length === 1
-                          ? tr('messaggio', 'comment')
-                          : tr('messaggi', 'comments')
-                      }`
-                    : activeEmojis.length > 0
-                    ? tr('Dettagli & commenti', 'Details & comments')
-                    : tr('Commenta', 'Comment')}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/90 px-2.5 py-1 text-[11px] font-bold text-amber-900 dark:border-amber-500/45 dark:bg-amber-950/70 dark:text-amber-100"
+                  title={tr(
+                    'Giorni trascorsi al 1° posto in questa classifica (aggiornamento giornaliero alle 09:00)',
+                    'Days spent in 1st place in this leaderboard (updated daily at 09:00)'
+                  )}
+                >
+                  <Crown className="h-3 w-3 shrink-0" />
+                  <span>
+                    {row.daysFirst}{' '}
+                    {row.daysFirst === 1
+                      ? tr('giorno 1°', 'day 1st')
+                      : tr('giorni 1°', 'days 1st')}
+                  </span>
                 </span>
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenInteractions(row)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-queens-border bg-queens-canvas px-2.5 py-1 text-xs font-semibold text-queens-muted transition hover:border-queens-sky hover:bg-queens-skySoft hover:text-queens-skyDeep"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>
+                    {rowComments.length > 0
+                      ? `${rowComments.length} ${
+                          rowComments.length === 1
+                            ? tr('messaggio', 'comment')
+                            : tr('messaggi', 'comments')
+                        }`
+                      : activeEmojis.length > 0
+                      ? tr('Dettagli & commenti', 'Details & comments')
+                      : tr('Commenta', 'Comment')}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         );

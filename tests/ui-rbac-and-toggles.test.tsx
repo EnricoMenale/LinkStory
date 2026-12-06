@@ -953,4 +953,56 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       ).toBeInTheDocument();
     });
   });
+
+  it('mostra i giorni al 1° posto nella barra in basso e azzera le reazioni al cambio punteggio lasciando i commenti', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Giorni',
+      memberUsernames: [],
+    });
+    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+    store.toggleReaction(marco.user, group.id, 'overall', marco.user.id, '😂');
+    store.addComment(marco.user, group.id, 'overall', marco.user.id, 'Resto qui!');
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('1 giorno 1°')).toBeInTheDocument();
+      expect(screen.getByText('1 messaggio')).toBeInTheDocument();
+    });
+
+    // Entra in Queens e assegna un altro 1° posto: la reazione su overall sparisce, il commento resta
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Primo posto/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Primo posto/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('12 pt').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Classifica Generale/i }));
+    await waitFor(() => {
+      expect(screen.getByText('1 messaggio')).toBeInTheDocument();
+    });
+    // La reazione 😂 non ha più il contatore "1"
+    const laughBtn = screen.getAllByTitle(/Reagisci con 😂/i)[0];
+    expect(laughBtn.textContent).toBe('😂');
+  });
 });

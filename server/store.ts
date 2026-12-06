@@ -88,6 +88,15 @@ interface StoredDailySweepBonus {
   createdAt: string;
 }
 
+interface StoredDailyScoreSnapshot {
+  groupId: string;
+  seasonNumber: number;
+  gameId: string;
+  userId: string;
+  puzzleDay: string;
+  points: number;
+}
+
 export interface DatabaseSchema {
   version: number;
   seasons: Season[];
@@ -99,6 +108,7 @@ export interface DatabaseSchema {
   scores: ScoreEntry[];
   dailyFirstPlaces: StoredDailyFirstPlace[];
   dailySweepBonuses: StoredDailySweepBonus[];
+  dailyScoreSnapshots: StoredDailyScoreSnapshot[];
   reactions: ScoreReaction[];
   comments: ScoreComment[];
   messages: ChatMessage[];
@@ -159,6 +169,7 @@ export class LocalJsonStore {
       scores: [],
       dailyFirstPlaces: [],
       dailySweepBonuses: [],
+      dailyScoreSnapshots: [],
       reactions: [],
       comments: [],
       messages: [],
@@ -209,6 +220,21 @@ export class LocalJsonStore {
         }));
         parsed.dailyFirstPlaces = parsed.dailyFirstPlaces ?? [];
         parsed.dailySweepBonuses = parsed.dailySweepBonuses ?? [];
+        parsed.dailyScoreSnapshots = parsed.dailyScoreSnapshots ?? [];
+        if (parsed.dailyScoreSnapshots.length === 0 && parsed.scores.length > 0) {
+          for (const s of parsed.scores) {
+            if (s.points > 0) {
+              parsed.dailyScoreSnapshots.push({
+                groupId: s.groupId,
+                seasonNumber: s.seasonNumber ?? 1,
+                gameId: s.gameId,
+                userId: s.userId,
+                puzzleDay: this.getDayKey(s.updatedAt),
+                points: s.points,
+              });
+            }
+          }
+        }
         parsed.reactions = (parsed.reactions ?? []).map((r) => ({
           ...r,
           seasonNumber: r.seasonNumber ?? 1,
@@ -1045,6 +1071,7 @@ export class LocalJsonStore {
         .map((m) => this.hydrateMessage(m)),
       scoreGrants: activeGrants.map((g) => ({ ...g })),
       pendingGroupInvitations,
+      daysFirstByScope: this.computeDaysFirstByScope(group, targetSeason),
     };
   }
 
@@ -1206,9 +1233,209 @@ export class LocalJsonStore {
 
   private getDayKey(isoOrDate: string | Date): string {
     const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
-    return new Intl.DateTimeFormat('en-CA', {
+    const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Europe/Rome',
-    }).format(d);
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (type: string) =>
+      Number.parseInt(parts.find((p) => p.type === type)?.value ?? '0', 10);
+    const y = get('year');
+    const m = get('month');
+    const day = get('day');
+    const hour = get('hour') % 24;
+    // I giochi LinkedIn escono alle 09:00 ora italiana: prima delle 09:00 appartiene al giorno precedente
+    const utcDate = new Date(Date.UTC(y, m - 1, hour < 9 ? day - 1 : day));
+    return utcDate.toISOString().slice(0, 10);
+  }
+
+  private recordDailyScoreSnapshot(
+    groupId: string,
+    seasonNumber: number,
+    gameId: string,
+    userId: string,
+    puzzleDay: string,
+    points: number
+  ): void {
+    const existing = this.db.dailyScoreSnapshots.find(
+      (s) =>
+        s.groupId === groupId &&
+        s.seasonNumber === seasonNumber &&
+        s.gameId === gameId &&
+        s.userId === userId &&
+        s.puzzleDay === puzzleDay
+    );
+    if (existing) {
+      existing.points = points;
+    } else {
+      this.db.dailyScoreSnapshots.push({
+        groupId,
+        seasonNumber,
+        gameId,
+        userId,
+        puzzleDay,
+        points,
+      });
+    }
+  }
+
+  private clearReactionsOnScoreChange(
+    groupId: string,
+    seasonNumber: number,
+    gameId: string,
+    targetUserId: string
+  ): void {
+    this.db.reactions = this.db.reactions.filter(
+      (r) =>
+        !(
+          r.groupId === groupId &&
+          (r.seasonNumber ?? 1) === seasonNumber &&
+          r.targetUserId === targetUserId &&
+          (r.gameId === gameId || r.gameId === 'overall')
+        )
+    );
+  }
+
+  private computeDaysFirstByScope(
+    group: StoredGroup,
+    seasonNumber: number
+  ): Record<string, Record<string, number>> {
+    const playableUserIds = group.memberIds.filter((id) => {
+      const u = this.db.users.find((usr) => usr.id === id);
+      return Boolean(u && u.role !== 'admin');
+    });
+    if (playableUserIds.length === 0) return {};
+
+    const snapshots = this.db.dailyScoreSnapshots.filter(
+      (s) => s.groupId === group.id && s.seasonNumber === seasonNumber
+    );
+    const bonuses = this.db.dailySweepBonuses.filter(
+      (b) => b.groupId === group.id && b.seasonNumber === seasonNumber
+    );
+    const liveScores = this.db.scores.filter(
+      (s) => s.groupId === group.id && (s.seasonNumber ?? 1) === seasonNumber
+    );
+
+    const allDays: string[] = [
+      ...snapshots.map((s) => s.puzzleDay),
+      ...bonuses.map((b) => b.dayKey),
+    ];
+    for (const sc of liveScores) {
+      if (sc.points > 0) {
+        allDays.push(this.getDayKey(sc.updatedAt));
+      }
+    }
+    if (allDays.length === 0) return {};
+
+    allDays.sort();
+    const startDay = allDays[0];
+    const seasonObj = this.db.seasons.find((s) => s.number === seasonNumber);
+    const rawEndDay =
+      seasonObj?.status === 'completed' && seasonObj.endedAt
+        ? this.getDayKey(seasonObj.endedAt)
+        : this.getDayKey(new Date());
+    const endDay = rawEndDay >= startDay ? rawEndDay : startDay;
+
+    const result: Record<string, Record<string, number>> = { overall: {} };
+    for (const g of this.db.games) {
+      result[g.id] = {};
+    }
+
+    const isActiveSeason = !seasonObj || seasonObj.status === 'active';
+
+    const snapMap = new Map<string, Array<{ puzzleDay: string; points: number }>>();
+    for (const s of snapshots) {
+      const k = `${s.gameId}|${s.userId}`;
+      const arr = snapMap.get(k) ?? [];
+      arr.push({ puzzleDay: s.puzzleDay, points: s.points });
+      snapMap.set(k, arr);
+    }
+    for (const arr of snapMap.values()) {
+      arr.sort((a, b) => a.puzzleDay.localeCompare(b.puzzleDay));
+    }
+
+    const getGamePointsOnDay = (
+      gameId: string,
+      userId: string,
+      day: string
+    ): number => {
+      if (isActiveSeason && day === endDay) {
+        const live = liveScores.find(
+          (s) => s.gameId === gameId && s.userId === userId
+        );
+        if (live) return Math.max(0, live.points);
+      }
+      const arr = snapMap.get(`${gameId}|${userId}`);
+      if (!arr) return 0;
+      let latest = 0;
+      for (const item of arr) {
+        if (item.puzzleDay <= day) {
+          latest = item.points;
+        } else {
+          break;
+        }
+      }
+      return Math.max(0, latest);
+    };
+
+    const getBonusPointsOnDay = (userId: string, day: string): number => {
+      let sum = 0;
+      for (const b of bonuses) {
+        if (b.userId === userId && b.dayKey <= day) {
+          sum += Math.max(0, b.points);
+        }
+      }
+      return sum;
+    };
+
+    let cursor = new Date(`${startDay}T00:00:00Z`);
+    const endDate = new Date(`${endDay}T00:00:00Z`);
+
+    while (cursor <= endDate) {
+      const day = cursor.toISOString().slice(0, 10);
+
+      for (const g of this.db.games) {
+        let maxPts = 0;
+        const ptsByUser = new Map<string, number>();
+        for (const uid of playableUserIds) {
+          const pts = getGamePointsOnDay(g.id, uid, day);
+          ptsByUser.set(uid, pts);
+          if (pts > maxPts) maxPts = pts;
+        }
+        if (maxPts > 0) {
+          for (const uid of playableUserIds) {
+            if (ptsByUser.get(uid) === maxPts) {
+              result[g.id][uid] = (result[g.id][uid] ?? 0) + 1;
+            }
+          }
+        }
+      }
+
+      let maxOverall = 0;
+      const overallByUser = new Map<string, number>();
+      for (const uid of playableUserIds) {
+        let sum = getBonusPointsOnDay(uid, day);
+        for (const g of this.db.games) {
+          sum += getGamePointsOnDay(g.id, uid, day);
+        }
+        overallByUser.set(uid, sum);
+        if (sum > maxOverall) maxOverall = sum;
+      }
+      if (maxOverall > 0) {
+        for (const uid of playableUserIds) {
+          if (overallByUser.get(uid) === maxOverall) {
+            result.overall[uid] = (result.overall[uid] ?? 0) + 1;
+          }
+        }
+      }
+
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    return result;
   }
 
   private checkAndAwardDailySweepBonus(
@@ -1347,6 +1574,24 @@ export class LocalJsonStore {
       entry.points,
       now
     );
+
+    this.recordDailyScoreSnapshot(
+      groupId,
+      currentSeasonNumber,
+      game.id,
+      targetUser.id,
+      this.getDayKey(now),
+      entry.points
+    );
+
+    if (oldPoints !== entry.points) {
+      this.clearReactionsOnScoreChange(
+        groupId,
+        currentSeasonNumber,
+        game.id,
+        targetUser.id
+      );
+    }
 
     if (effectiveRank === 1) {
       this.checkAndAwardDailySweepBonus(
@@ -1541,6 +1786,24 @@ export class LocalJsonStore {
       entry.points,
       now
     );
+
+    this.recordDailyScoreSnapshot(
+      groupId,
+      currentSeasonNumber,
+      gameId,
+      targetUserId,
+      this.getDayKey(now),
+      entry.points
+    );
+
+    if (oldPoints !== entry.points) {
+      this.clearReactionsOnScoreChange(
+        groupId,
+        currentSeasonNumber,
+        gameId,
+        targetUserId
+      );
+    }
 
     this.persist();
     return { ...entry };

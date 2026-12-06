@@ -147,6 +147,7 @@ export interface GroupSnapshot {
   messages: ChatMessage[];
   scoreGrants: ScoreEditGrant[];
   pendingGroupInvitations: GroupInvitation[];
+  daysFirstByScope?: Record<string, Record<string, number>>;
 }
 
 export interface LeaderboardRow {
@@ -154,6 +155,7 @@ export interface LeaderboardRow {
   fullName: string;
   points: number;
   bonusPoints: number;
+  daysFirst: number;
   wins: number;
   seconds: number;
   thirds: number;
