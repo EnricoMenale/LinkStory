@@ -1769,6 +1769,158 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public._ls_compute_player_medals(
+  p_group_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.seasons WHERE status = 'completed') THEN
+    RETURN '{}'::jsonb;
+  END IF;
+
+  WITH completed_seasons AS (
+    SELECT number AS season_number
+    FROM public.seasons
+    WHERE status = 'completed'
+  ),
+  playable AS (
+    SELECT gm.user_id
+    FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND u.role <> 'admin'
+  ),
+  overall_totals AS (
+    SELECT
+      cs.season_number,
+      p.user_id,
+      (
+        COALESCE(
+          (
+            SELECT SUM(GREATEST(s.points, 0))
+            FROM public.scores s
+            JOIN public.games g ON g.id = s.game_id
+            WHERE s.group_id = p_group_id
+              AND s.season_number = cs.season_number
+              AND s.user_id = p.user_id
+          ),
+          0
+        ) + COALESCE(
+          (
+            SELECT SUM(GREATEST(b.points, 0))
+            FROM public.daily_sweep_bonuses b
+            WHERE b.group_id = p_group_id
+              AND b.season_number = cs.season_number
+              AND b.user_id = p.user_id
+          ),
+          0
+        )
+      )::integer AS pts
+    FROM completed_seasons cs
+    CROSS JOIN playable p
+  ),
+  overall_ranked AS (
+    SELECT
+      season_number,
+      user_id,
+      pts,
+      DENSE_RANK() OVER (PARTITION BY season_number ORDER BY pts DESC)::integer AS place
+    FROM overall_totals
+    WHERE pts > 0
+  ),
+  overall_medals AS (
+    SELECT
+      user_id,
+      0 AS sort_kind,
+      place AS sort_place,
+      season_number AS sort_season,
+      0 AS sort_game,
+      jsonb_build_object(
+        'kind', 'overall',
+        'place', place,
+        'seasonNumber', season_number,
+        'points', pts
+      ) AS medal_json
+    FROM overall_ranked
+    WHERE place IN (1, 2, 3)
+  ),
+  game_totals AS (
+    SELECT
+      cs.season_number,
+      g.id AS game_id,
+      g.slug AS game_slug,
+      g.name AS game_name,
+      g.sort_order,
+      p.user_id,
+      s.points::integer AS pts
+    FROM completed_seasons cs
+    CROSS JOIN public.games g
+    JOIN public.scores s
+      ON s.group_id = p_group_id
+     AND s.season_number = cs.season_number
+     AND s.game_id = g.id
+    JOIN playable p ON p.user_id = s.user_id
+    WHERE s.points > 0
+  ),
+  game_ranked AS (
+    SELECT
+      season_number,
+      game_id,
+      game_slug,
+      game_name,
+      sort_order,
+      user_id,
+      pts,
+      DENSE_RANK() OVER (PARTITION BY season_number, game_id ORDER BY pts DESC)::integer AS place
+    FROM game_totals
+  ),
+  game_medals AS (
+    SELECT
+      user_id,
+      1 AS sort_kind,
+      1 AS sort_place,
+      season_number AS sort_season,
+      sort_order AS sort_game,
+      jsonb_build_object(
+        'kind', 'game',
+        'place', 1,
+        'seasonNumber', season_number,
+        'points', pts,
+        'gameId', game_id,
+        'gameSlug', game_slug,
+        'gameName', game_name
+      ) AS medal_json
+    FROM game_ranked
+    WHERE place = 1
+  ),
+  all_medals AS (
+    SELECT * FROM overall_medals
+    UNION ALL
+    SELECT * FROM game_medals
+  ),
+  per_user AS (
+    SELECT
+      user_id,
+      jsonb_agg(
+        medal_json
+        ORDER BY sort_kind ASC, sort_place ASC, sort_season ASC, sort_game ASC
+      ) AS medals_arr
+    FROM all_medals
+    GROUP BY user_id
+  )
+  SELECT COALESCE(jsonb_object_agg(user_id::text, medals_arr), '{}'::jsonb)
+  INTO v_result
+  FROM per_user;
+
+  RETURN COALESCE(v_result, '{}'::jsonb);
+END;
+$$;
+
 DROP FUNCTION IF EXISTS public.ls_get_group_snapshot(TEXT, UUID);
 
 CREATE OR REPLACE FUNCTION public.ls_get_group_snapshot(
@@ -1961,7 +2113,8 @@ BEGIN
       )
       ELSE '[]'::jsonb
     END,
-    'daysFirstByScope', public._ls_compute_days_first_by_scope(p_group_id, v_target_season)
+    'daysFirstByScope', public._ls_compute_days_first_by_scope(p_group_id, v_target_season),
+    'playerMedals', public._ls_compute_player_medals(p_group_id)
   );
 END;
 $$;

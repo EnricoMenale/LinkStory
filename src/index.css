@@ -248,7 +248,7 @@ html.dark .ls-scroll::-webkit-scrollbar-thumb {
   white-space: nowrap;
   padding-left: 100%;
   will-change: transform;
-  animation: ls-pacman-marquee 15s linear infinite;
+  animation: ls-pacman-marquee 12.5s linear infinite;
 }
 
 .ls-pacman-banner:hover .ls-pacman-track {

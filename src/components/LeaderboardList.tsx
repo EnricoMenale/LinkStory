@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Crown, ListOrdered, MessageCircle, Pencil, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Crown, Info, ListOrdered, MessageCircle, Pencil, X } from 'lucide-react';
 import { REACTION_EMOJIS } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
 import {
@@ -31,6 +31,7 @@ interface LeaderboardListProps {
   onManualScore: (targetUserId: string, points: number) => Promise<void>;
   onToggleReaction: (targetUserId: string, emoji: string) => Promise<void>;
   onOpenInteractions: (row: LeaderboardRow) => void;
+  onOpenPlayerMedals?: (row: LeaderboardRow) => void;
 }
 
 export const LeaderboardList: React.FC<LeaderboardListProps> = ({
@@ -46,6 +47,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   onManualScore,
   onToggleReaction,
   onOpenInteractions,
+  onOpenPlayerMedals,
 }) => {
   const { tr } = usePreferences();
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -362,6 +364,23 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {!activeGame && onOpenPlayerMedals && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlayerMedals(row)}
+                    aria-label={tr(
+                      `Premi e medagliere di ${row.fullName}`,
+                      `Awards and trophy case for ${row.fullName}`
+                    )}
+                    title={tr(
+                      `Premi e medagliere di ${row.fullName}`,
+                      `Awards and trophy case for ${row.fullName}`
+                    )}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-queens-border bg-queens-canvas text-queens-skyDeep shadow-sm transition hover:border-queens-sky hover:bg-queens-skySoft"
+                  >
+                    <Info className="h-4 w-4" />
+                  </button>
+                )}
                 <span className="rounded-xl bg-queens-canvas px-3 py-1 text-sm font-extrabold text-queens-ink border border-queens-border">
                   {formatPointsLabel(row.points)}
                 </span>

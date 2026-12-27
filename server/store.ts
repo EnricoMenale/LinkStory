@@ -30,6 +30,7 @@ import type {
   GroupInvitationStatus,
   GroupSnapshot,
   LoginInput,
+  PlayerMedal,
   PodiumPlace,
   RegisterInput,
   ScoreComment,
@@ -1072,7 +1073,120 @@ export class LocalJsonStore {
       scoreGrants: activeGrants.map((g) => ({ ...g })),
       pendingGroupInvitations,
       daysFirstByScope: this.computeDaysFirstByScope(group, targetSeason),
+      playerMedals: this.computePlayerMedalsForGroup(group),
     };
+  }
+
+  private computePlayerMedalsForGroup(
+    group: StoredGroup
+  ): Record<string, PlayerMedal[]> {
+    const playableUserIds = group.memberIds.filter((id) => {
+      const u = this.db.users.find((usr) => usr.id === id);
+      return Boolean(u && u.role !== 'admin');
+    });
+
+    const result: Record<string, PlayerMedal[]> = {};
+    for (const uid of playableUserIds) {
+      result[uid] = [];
+    }
+    if (playableUserIds.length === 0) return result;
+
+    const completedSeasons = this.db.seasons
+      .filter((s) => s.status === 'completed')
+      .sort((a, b) => a.number - b.number);
+    if (completedSeasons.length === 0) return result;
+
+    const sortedGames = this.listGames();
+    const validGameIds = new Set(sortedGames.map((g) => g.id));
+
+    for (const season of completedSeasons) {
+      const sNum = season.number;
+      const seasonScores = this.db.scores.filter(
+        (s) =>
+          s.groupId === group.id &&
+          (s.seasonNumber ?? 1) === sNum &&
+          validGameIds.has(s.gameId)
+      );
+      const seasonBonuses = this.db.dailySweepBonuses.filter(
+        (b) => b.groupId === group.id && b.seasonNumber === sNum
+      );
+
+      // 1) Podio Classifica Generale (1°, 2°, 3° con parimerito denso e punti > 0)
+      const totalByUser = new Map<string, number>();
+      for (const uid of playableUserIds) {
+        let sum = 0;
+        for (const sc of seasonScores) {
+          if (sc.userId === uid) sum += Math.max(0, sc.points);
+        }
+        for (const b of seasonBonuses) {
+          if (b.userId === uid) sum += Math.max(0, b.points);
+        }
+        if (sum > 0) {
+          totalByUser.set(uid, sum);
+        }
+      }
+
+      if (totalByUser.size > 0) {
+        const distinctTotals = Array.from(new Set(totalByUser.values())).sort(
+          (a, b) => b - a
+        );
+        for (const uid of playableUserIds) {
+          const pts = totalByUser.get(uid);
+          if (!pts) continue;
+          const place = distinctTotals.indexOf(pts) + 1;
+          if (place === 1 || place === 2 || place === 3) {
+            result[uid].push({
+              kind: 'overall',
+              place,
+              seasonNumber: sNum,
+              points: pts,
+            });
+          }
+        }
+      }
+
+      // 2) Vincitori (1° posto con punti > 0) delle classifiche dei singoli giochi
+      for (const game of sortedGames) {
+        let maxGamePts = 0;
+        const gamePtsByUser = new Map<string, number>();
+        for (const uid of playableUserIds) {
+          const sc = seasonScores.find(
+            (s) => s.gameId === game.id && s.userId === uid
+          );
+          const pts = sc ? Math.max(0, sc.points) : 0;
+          if (pts > 0) {
+            gamePtsByUser.set(uid, pts);
+            if (pts > maxGamePts) maxGamePts = pts;
+          }
+        }
+        if (maxGamePts > 0) {
+          for (const uid of playableUserIds) {
+            if (gamePtsByUser.get(uid) === maxGamePts) {
+              result[uid].push({
+                kind: 'game',
+                place: 1,
+                seasonNumber: sNum,
+                points: maxGamePts,
+                gameId: game.id,
+                gameSlug: game.slug,
+                gameName: game.name,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // Ordina i premi di ciascun giocatore: prima Classifica Generale (1° -> 2° -> 3°, poi stagione), poi singoli giochi
+    for (const uid of playableUserIds) {
+      result[uid].sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'overall' ? -1 : 1;
+        if (a.place !== b.place) return a.place - b.place;
+        return a.seasonNumber - b.seasonNumber;
+      });
+    }
+
+    return result;
   }
 
   // ==================== RICHIESTA & APPROVAZIONE PERMESSO PUNTEGGI IN CHAT ====================

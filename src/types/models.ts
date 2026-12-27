@@ -61,6 +61,16 @@ export interface BonusScoreEntry {
   bonusPoints: number;
 }
 
+export interface PlayerMedal {
+  kind: 'overall' | 'game';
+  place: 1 | 2 | 3;
+  seasonNumber: number;
+  points: number;
+  gameId?: string;
+  gameSlug?: string;
+  gameName?: string;
+}
+
 export interface ScoreReaction {
   id: string;
   groupId: string;
@@ -148,6 +158,7 @@ export interface GroupSnapshot {
   scoreGrants: ScoreEditGrant[];
   pendingGroupInvitations: GroupInvitation[];
   daysFirstByScope?: Record<string, Record<string, number>>;
+  playerMedals?: Record<string, PlayerMedal[]>;
 }
 
 export interface LeaderboardRow {

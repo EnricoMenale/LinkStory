@@ -1005,4 +1005,172 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     const laughBtn = screen.getAllByTitle(/Reagisci con 😂/i)[0];
     expect(laughBtn.textContent).toBe('😂');
   });
+
+  it('mostra il tasto info medagliere solo in Classifica Generale, lo aggiorna al termine della stagione e varia frase ad ogni ciclo del banner', async () => {
+    const admin = store.login({ username: 'Admin', password: '689951' }).user;
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+    const luca = store.register({
+      firstName: 'Luca',
+      lastName: 'Verdi',
+      username: 'luca_v',
+      password: 'password123',
+    });
+    const sara = store.register({
+      firstName: 'Sara',
+      lastName: 'Bianchi',
+      username: 'sara_b',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Medagliere',
+      memberUsernames: ['elena_n', 'luca_v', 'sara_b'],
+    });
+    for (const u of [elena.user, luca.user, sara.user]) {
+      store.respondGroupInvitation(
+        u,
+        store.listMyPendingInvitations(u)[0].id,
+        'accept'
+      );
+    }
+
+    // Stagione 1: Marco 1° in Queens (6 pt), Elena 1ª in SumBreak (3 pt), Luca 3° in Queens (2 pt), Sara 0 pt
+    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-sumbreak', elena.user.id, 1);
+    store.awardPlacement(marco.user, group.id, 'game-queens', luca.user.id, 3);
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+      ).toBeInTheDocument();
+    });
+
+    // Il banner cambia frase ad OGNI singolo passaggio (senza dover attendere 2 cicli)
+    const banner = screen.getByLabelText(
+      /Banner congratulazioni primo classificato/i
+    );
+    const firstBannerText = banner.textContent;
+    const marqueeTrack = banner.querySelector('.ls-pacman-track')!;
+    fireEvent.animationIteration(marqueeTrack);
+    expect(banner.textContent).not.toBe(firstBannerText);
+
+    // Prima che la Stagione 1 termini, la bacheca di Marco è ancora vuota
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+    );
+    expect(
+      screen.getByText(
+        /Marco Rossi si è impegnato al massimo, ma non è ancora salito sul podio di alcuna stagione!/i
+      )
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+
+    // Nei singoli giochi il tasto info medagliere NON deve comparire
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', {
+          name: /Premi e medagliere di Marco Rossi/i,
+        })
+      ).not.toBeInTheDocument();
+    });
+
+    // Torna su Classifica Generale e termina la Stagione 1 tramite Admin
+    fireEvent.click(screen.getByRole('button', { name: /Classifica Generale/i }));
+    store.endCurrentSeason(admin);
+
+    // Ricarica con logout/login rapido per leggere lo snapshot aggiornato della Stagione 2
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userInput2 = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userInput2, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+      ).toBeInTheDocument();
+    });
+
+    // Marco: 1° Classifica Generale (overall-gold.png) + 1° in Queens (game-queens.png)
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+    );
+    expect(screen.getByText('1° Classifica Generale')).toBeInTheDocument();
+    expect(screen.getByText('1° in Queens')).toBeInTheDocument();
+    expect(
+      screen
+        .getByAltText('1° Classifica Generale')
+        .getAttribute('src')
+    ).toBe('/assets/medals/overall-gold.png');
+    expect(
+      screen
+        .getByAltText('Medaglia 1° posto Queens')
+        .getAttribute('src')
+    ).toBe('/assets/medals/game-queens.png');
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+
+    // Elena: 2° Classifica Generale (overall-silver.png) + 1° in SumBreak (game-sumbreak.png)
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Elena Neri/i })
+    );
+    expect(screen.getByText('2° Classifica Generale')).toBeInTheDocument();
+    expect(screen.getByText('1° in SumBreak')).toBeInTheDocument();
+    expect(
+      screen
+        .getByAltText('2° Classifica Generale')
+        .getAttribute('src')
+    ).toBe('/assets/medals/overall-silver.png');
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+
+    // Luca: 3° Classifica Generale (overall-bronze.png) e nessuna vittoria singolo gioco
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Luca Verdi/i })
+    );
+    expect(screen.getByText('3° Classifica Generale')).toBeInTheDocument();
+    expect(
+      screen
+        .getByAltText('3° Classifica Generale')
+        .getAttribute('src')
+    ).toBe('/assets/medals/overall-bronze.png');
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+
+    // Sara (0 vittorie): frase simpatica personalizzata con empty-case.png
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Sara Bianchi/i })
+    );
+    expect(
+      screen.getByText(
+        /Sara Bianchi si è impegnato al massimo, ma non è ancora salito sul podio di alcuna stagione!/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getByAltText('Bacheca trofei ancora vuota')
+        .getAttribute('src')
+    ).toBe('/assets/medals/empty-case.png');
+  });
 });

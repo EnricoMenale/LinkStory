@@ -30,6 +30,7 @@ import { LeaderCongratsBanner } from './components/LeaderCongratsBanner';
 import { Podium } from './components/Podium';
 import { GameToggleBar } from './components/GameToggleBar';
 import { LeaderboardList } from './components/LeaderboardList';
+import { PlayerMedalsModal } from './components/PlayerMedalsModal';
 import { ScoreInteractionsModal } from './components/ScoreInteractionsModal';
 import { RightPanel } from './components/RightPanel';
 import {
@@ -127,6 +128,9 @@ function AppInner() {
   const [interactionTargetUserId, setInteractionTargetUserId] = useState<
     string | null
   >(null);
+  const [medalsTargetUserId, setMedalsTargetUserId] = useState<string | null>(
+    null
+  );
 
   // Toast feedback discreto
   const [toast, setToast] = useState<string | null>(null);
@@ -849,6 +853,7 @@ function AppInner() {
     games,
     snapshot?.scores,
     snapshot?.bonusScores,
+    snapshot?.daysFirstByScope,
     activeView,
     selectedGameIds,
   ]);
@@ -861,6 +866,14 @@ function AppInner() {
           null
         : null,
     [interactionTargetUserId, leaderboardRows]
+  );
+
+  const medalsRow = useMemo(
+    () =>
+      medalsTargetUserId
+        ? leaderboardRows.find((r) => r.user.id === medalsTargetUserId) ?? null
+        : null,
+    [medalsTargetUserId, leaderboardRows]
   );
 
   // ==================== RENDER ====================
@@ -1321,6 +1334,9 @@ function AppInner() {
                       onOpenInteractions={(row) =>
                         setInteractionTargetUserId(row.user.id)
                       }
+                      onOpenPlayerMedals={(row) =>
+                        setMedalsTargetUserId(row.user.id)
+                      }
                     />
                   </>
                 )}
@@ -1457,6 +1473,18 @@ function AppInner() {
         onClose={() => setInvitationsOpen(false)}
         invitations={myInvitations}
         onRespondInvitation={handleRespondGroupInvitation}
+      />
+
+      <PlayerMedalsModal
+        open={Boolean(medalsRow)}
+        onClose={() => setMedalsTargetUserId(null)}
+        playerName={medalsRow?.fullName ?? ''}
+        groupName={activeGroup?.name ?? ''}
+        medals={
+          medalsRow
+            ? snapshot?.playerMedals?.[medalsRow.user.id] ?? []
+            : []
+        }
       />
 
       <ScoreInteractionsModal
