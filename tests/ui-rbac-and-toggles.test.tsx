@@ -335,7 +335,6 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     const initialBannerText = banner.textContent;
     const marqueeTrack = banner.querySelector('.ls-pacman-track')!;
     fireEvent.animationIteration(marqueeTrack);
-    fireEvent.animationIteration(marqueeTrack);
     expect(banner.textContent).not.toBe(initialBannerText);
 
     // Nella Chat pulita i log automatici dei punteggi non interrompono più le conversazioni: sono nel tab Attività!
@@ -1281,11 +1280,40 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     expect(screen.getByText(/Confronto Gioco per Gioco/i)).toBeInTheDocument();
     expect(screen.getByText(/% Vittorie Dirette/i)).toBeInTheDocument();
 
-    // 4. Season Wrapped con slide e premi ironici
+    // 4. Nella stagione corrente (Stagione 1 attuale) il Wrapped NON deve essere visibile!
+    expect(
+      screen.queryByRole('button', { name: /Season 1 Wrapped/i })
+    ).not.toBeInTheDocument();
+
+    // 5. Card del Podio Esportabile
     fireEvent.click(
-      screen.getByRole('button', { name: /Season 1 Wrapped/i })
+      screen.getByRole('button', { name: /Esporta immagine/i })
     );
-    expect(screen.getByText(/Stagione 1 in Numeri/i)).toBeInTheDocument();
+    expect(screen.getByText(/Esporta Card del Podio/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Podio del Giorno/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Scarica PNG/i })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Chiudi finestra/i }));
+
+    // 6. Admin termina la Stagione 1 -> al PRIMO accesso di Marco si apre automaticamente il Wrapped della Stagione 1!
+    const admin = store.login({ username: 'Admin', password: '689951' }).user;
+    store.endCurrentSeason(admin);
+
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userAgain = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userAgain, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    // Al primo accesso dopo la fine della Stagione 1 si apre subito Season 1 Wrapped!
+    await waitFor(() => {
+      expect(screen.getByText(/Stagione 1 in Numeri/i)).toBeInTheDocument();
+    });
     fireEvent.click(screen.getByRole('button', { name: /Avanti/i }));
     expect(
       screen.getByText(/Il Podio della Stagione 1/i)
@@ -1299,17 +1327,39 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       screen.getAllByRole('button', { name: /Chiudi Wrapped/i })[0]
     );
 
-    // 5. Card del Podio Esportabile
+    // Nella Stagione 2 (attuale) NON compare alcun tasto Wrapped
+    expect(
+      screen.queryByRole('button', { name: /Season 2 Wrapped/i })
+    ).not.toBeInTheDocument();
+
+    // Al SECONDO accesso (logout + login) NON si riapre più automaticamente!
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+    const userThird = await screen.findByLabelText(/Username/i);
+    fireEvent.change(userThird, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Stagione 2 \(attuale\)/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Stagione 1 in Numeri/i)).not.toBeInTheDocument();
+
+    // Selezionando dalla tendina la Stagione 1 (conclusa) può riaprirlo cliccando sul bottone dedicato!
+    fireEvent.click(screen.getByRole('button', { name: /Seleziona stagione/i }));
     fireEvent.click(
-      screen.getByRole('button', { name: /Esporta immagine/i })
+      screen.getByRole('option', { name: /Stagione 1 \(conclusa\)/i })
     );
-    expect(screen.getByText(/Esporta Card del Podio/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /Podio del Giorno/i })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /Scarica PNG/i })
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Season 1 Wrapped/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Season 1 Wrapped/i })
+    );
+    expect(screen.getByText(/Stagione 1 in Numeri/i)).toBeInTheDocument();
   });
 
   it('consente di modificare Nome, Cognome e Username (solo se univoco) e di recuperare una password dimenticata tramite approvazione Admin', async () => {

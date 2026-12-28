@@ -61,7 +61,6 @@ import {
   computePlayerPersonalRecords,
   computePlayerRadarProfile,
   computeSeasonWrapped,
-  getPuzzleDayKey,
 } from './lib/analytics';
 import { PreferencesProvider, usePreferences } from './lib/preferences';
 import {
@@ -158,6 +157,10 @@ function AppInner() {
     'standings'
   );
   const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [autoWrappedPayload, setAutoWrappedPayload] = useState<{
+    groupName: string;
+    wrapped: ReturnType<typeof computeSeasonWrapped>;
+  } | null>(null);
   const [sharePodiumOpen, setSharePodiumOpen] = useState(false);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
 
@@ -480,6 +483,8 @@ function AppInner() {
     setSnapshot(null);
     setSelectedGameIds([]);
     setActiveView('overall');
+    setWrappedOpen(false);
+    setAutoWrappedPayload(null);
   };
 
   // ==================== HANDLERS SYSTEM ADMIN ====================
@@ -1096,14 +1101,77 @@ function AppInner() {
     ]
   );
 
-  const isWrappedOfficialNow = useMemo(() => {
-    if (!displayedSeasonObj) return false;
-    if (displayedSeasonObj.status === 'completed') return true;
-    if (displayedSeasonObj.scheduledEndDate) {
-      return getPuzzleDayKey() >= displayedSeasonObj.scheduledEndDate;
+  // Mostra automaticamente il Wrapped della stagione appena conclusa SOLO al primo accesso dell'utente
+  useEffect(() => {
+    if (
+      !token ||
+      !currentUser ||
+      currentUser.role === 'admin' ||
+      !activeGroupId ||
+      games.length === 0 ||
+      currentSeasonNumber <= 1
+    ) {
+      return;
     }
-    return false;
-  }, [displayedSeasonObj]);
+
+    const prevSeasonNum = currentSeasonNumber - 1;
+    const prevSeasonObj = seasons.find((s) => s.number === prevSeasonNum);
+    if (!prevSeasonObj || prevSeasonObj.status !== 'completed') return;
+
+    const seenKey = `linkstory_wrapped_seen_${currentUser.id}_s${prevSeasonNum}`;
+    try {
+      if (window.localStorage.getItem(seenKey) === '1') return;
+    } catch {
+      // ignore storage errors
+    }
+
+    let cancelled = false;
+    repo
+      .getGroupSnapshot(token, activeGroupId, prevSeasonNum)
+      .then((prevSnap) => {
+        if (cancelled) return;
+        try {
+          window.localStorage.setItem(seenKey, '1');
+        } catch {
+          // ignore storage errors
+        }
+        const prevOverallRows = computeLeaderboard({
+          members: prevSnap.group.members,
+          games,
+          scores: prevSnap.scores,
+          bonusScores: prevSnap.bonusScores ?? [],
+          daysFirstByUserId: prevSnap.daysFirstByScope?.overall ?? {},
+          activeView: 'overall',
+        });
+        const prevWrapped = computeSeasonWrapped({
+          members: prevSnap.group.members,
+          games,
+          scores: prevSnap.scores,
+          bonusScores: prevSnap.bonusScores ?? [],
+          dailySnapshots: prevSnap.dailySnapshots ?? [],
+          dailyBonusDates: prevSnap.dailyBonusDates ?? [],
+          messages: prevSnap.messages ?? [],
+          season: prevSeasonObj,
+          activeView: 'overall',
+          leaderboardRows: prevOverallRows,
+          daysFirstOverall: prevSnap.daysFirstByScope?.overall ?? {},
+          currentUserId: currentUser.id,
+        });
+        if (prevWrapped.totalPointsAwarded > 0) {
+          setAutoWrappedPayload({
+            groupName: prevSnap.group.name,
+            wrapped: prevWrapped,
+          });
+        }
+      })
+      .catch(() => {
+        // ignore transient fetch errors
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentUser, activeGroupId, games, seasons, currentSeasonNumber, repo]);
 
   // ==================== RENDER ====================
   if (bootstrapping) {
@@ -1741,36 +1809,35 @@ function AppInner() {
                   </div>
                 ) : (
                   <>
-                    {/* Banner automatico Season Wrapped quando la stagione è conclusa o raggiunge la data di chiusura (es. 31/12/2026) */}
-                    {isWrappedOfficialNow &&
-                      wrappedSummary.totalPointsAwarded > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/50 bg-gradient-to-r from-slate-950 via-indigo-950 to-purple-950 px-4 py-3 text-white shadow-sm">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <Sparkles className="h-5 w-5 shrink-0 text-amber-300" />
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-extrabold">
-                                {tr(
-                                  `Il Season ${selectedSeason} Wrapped di ${activeGroup.name} è ufficiale!`,
-                                  `${activeGroup.name}'s Season ${selectedSeason} Wrapped is live!`
-                                )}
-                              </p>
-                              <p className="text-[11px] text-slate-300">
-                                {tr(
-                                  'Scopri podio finale, Re della Costanza, Specialista della Rimonta ed Eterno Secondo.',
-                                  'Explore final podium, King of Consistency, Comeback Specialist, and Eternal Runner-Up.'
-                                )}
-                              </p>
-                            </div>
+                    {/* Banner Season Wrapped visibile SOLO nelle stagioni precedenti concluse */}
+                    {isPastSeason && wrappedSummary.totalPointsAwarded > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/50 bg-gradient-to-r from-slate-950 via-indigo-950 to-purple-950 px-4 py-3 text-white shadow-sm">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Sparkles className="h-5 w-5 shrink-0 text-amber-300" />
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-extrabold">
+                              {tr(
+                                `Il Season ${selectedSeason} Wrapped di ${activeGroup.name} è disponibile!`,
+                                `${activeGroup.name}'s Season ${selectedSeason} Wrapped is ready!`
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-300">
+                              {tr(
+                                'Scopri podio finale, Re della Costanza, Specialista della Rimonta ed Eterno Secondo.',
+                                'Explore final podium, King of Consistency, Comeback Specialist, and Eternal Runner-Up.'
+                              )}
+                            </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setWrappedOpen(true)}
-                            className="rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 transition hover:bg-amber-300"
-                          >
-                            {tr('Apri Wrapped', 'Open Wrapped')}
-                          </button>
                         </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => setWrappedOpen(true)}
+                          className="rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 transition hover:bg-amber-300"
+                        >
+                          {tr('Apri Wrapped', 'Open Wrapped')}
+                        </button>
+                      </div>
+                    )}
 
                     {/* Barra strumenti vista centrale: Classifica / Curva Stagione / Testa a Testa + Azioni Wrapped & Esporta Immagine */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1829,19 +1896,21 @@ function AppInner() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setWrappedOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-bold text-queens-lavenderDeep shadow-sm transition hover:bg-queens-lavender/35"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>
-                            {tr(
-                              `Season ${selectedSeason} Wrapped`,
-                              `Season ${selectedSeason} Wrapped`
-                            )}
-                          </span>
-                        </button>
+                        {isPastSeason && (
+                          <button
+                            type="button"
+                            onClick={() => setWrappedOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-bold text-queens-lavenderDeep shadow-sm transition hover:bg-queens-lavender/35"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>
+                              {tr(
+                                `Season ${selectedSeason} Wrapped`,
+                                `Season ${selectedSeason} Wrapped`
+                              )}
+                            </span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -2088,10 +2157,13 @@ function AppInner() {
       />
 
       <SeasonWrappedModal
-        open={wrappedOpen}
-        onClose={() => setWrappedOpen(false)}
-        groupName={activeGroup?.name ?? 'LinkStory'}
-        wrapped={wrappedSummary}
+        open={Boolean(autoWrappedPayload) || (isPastSeason && wrappedOpen)}
+        onClose={() => {
+          setAutoWrappedPayload(null);
+          setWrappedOpen(false);
+        }}
+        groupName={autoWrappedPayload?.groupName ?? activeGroup?.name ?? 'LinkStory'}
+        wrapped={autoWrappedPayload?.wrapped ?? wrappedSummary}
       />
 
       <SharePodiumModal
