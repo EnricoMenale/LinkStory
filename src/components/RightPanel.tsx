@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   ChevronDown,
@@ -94,8 +95,8 @@ type ChatRenderBlock =
   | { type: 'single'; msg: ChatMessage }
   | { type: 'notice_group'; groupKey: string; notices: ChatMessage[] };
 
-function isNoticeKind(kind: ChatMessage['kind']): boolean {
-  return kind === 'score_notice' || kind === 'group_notice';
+function isCreatorNoticeKind(kind: ChatMessage['kind']): boolean {
+  return kind === 'group_notice';
 }
 
 function formatTime(iso: string, locale: string): string {
@@ -144,6 +145,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const locale = lang === 'en' ? 'en-US' : 'it-IT';
 
   const [chatText, setChatText] = useState('');
+  const [feedTab, setFeedTab] = useState<'chat' | 'activity'>('chat');
   const [sendAsNotice, setSendAsNotice] = useState(false);
   const [chatWarning, setChatWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -206,11 +208,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     };
   }, [openMenuMsgId]);
 
-  // Raggruppa sequenze contigue di 1 o più avvisi (sia score_notice automatici sia group_notice del creatore)
+  // Log automatici punteggi separati nel tab "Attività" dedicato
+  const activityMessages = useMemo(
+    () => messages.filter((m) => m.kind === 'score_notice'),
+    [messages]
+  );
+
+  // Nella Chat restano solo conversazioni reali, richieste permesso e comunicazioni del creatore (group_notice)
   const chatBlocks: ChatRenderBlock[] = useMemo(() => {
     const blocks: ChatRenderBlock[] = [];
     for (const msg of messages) {
-      if (isNoticeKind(msg.kind)) {
+      if (msg.kind === 'score_notice') continue;
+      if (isCreatorNoticeKind(msg.kind)) {
         const last = blocks[blocks.length - 1];
         if (last && last.type === 'notice_group') {
           last.notices.push(msg);
@@ -642,76 +651,167 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         onDrop={handleDrop}
         className="flex flex-1 min-h-[340px] max-h-[500px] flex-col rounded-2xl border border-queens-border bg-white p-3.5 shadow-card"
       >
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-queens-border pb-2.5">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <MessageSquareText className="h-4 w-4 shrink-0 text-queens-sageDeep" />
-            <div className="min-w-0">
-              <h2 className="truncate text-xs font-bold uppercase tracking-wider text-queens-ink">
-                {tr('Chat del Gruppo', 'Group Chat')}
-              </h2>
-              <p className="truncate text-[11px] text-queens-muted">
-                {activeGroup
-                  ? activeGroup.name
-                  : tr('Seleziona un gruppo', 'Select a group')}{' '}
-                · {tr('Solo testo', 'Text only')}
-              </p>
+        <div className="mb-2.5 space-y-2 border-b border-queens-border pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {feedTab === 'chat' ? (
+                <MessageSquareText className="h-4 w-4 shrink-0 text-queens-sageDeep" />
+              ) : (
+                <Activity className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              )}
+              <div className="min-w-0">
+                <h2 className="truncate text-xs font-bold uppercase tracking-wider text-queens-ink">
+                  {feedTab === 'chat'
+                    ? tr('Chat del Gruppo', 'Group Chat')
+                    : tr('Feed Attività Punteggi', 'Score Activity Feed')}
+                </h2>
+                <p className="truncate text-[11px] text-queens-muted">
+                  {activeGroup
+                    ? activeGroup.name
+                    : tr('Seleziona un gruppo', 'Select a group')}{' '}
+                  ·{' '}
+                  {feedTab === 'chat'
+                    ? tr('Solo conversazioni', 'Conversations only')
+                    : tr('Log aggiornamenti', 'Score logs')}
+                </p>
+              </div>
             </div>
+
+            {/* Pulsante permesso temporaneo SOLO per i non-amministratori nella stagione attuale */}
+            {activeGroup && !isGroupAdmin && !isPastSeason && (
+              <div>
+                {myActiveGrant ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2.5 py-1 text-[10px] font-bold text-queens-sageDeep">
+                    <Clock className="h-3 w-3" />
+                    <span>
+                      {tr(
+                        `Punteggi attivi fino alle ${formatHourMinute(
+                          myActiveGrant.expiresAt,
+                          locale
+                        )}`,
+                        `Score edit active until ${formatHourMinute(
+                          myActiveGrant.expiresAt,
+                          locale
+                        )}`
+                      )}
+                    </span>
+                  </span>
+                ) : myPendingRequest ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900">
+                    <Clock className="h-3 w-3" />
+                    <span>{tr('Richiesta in attesa', 'Request pending')}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={requestBusy}
+                    onClick={() => {
+                      setFeedTab('chat');
+                      void handleRequestScoreEdit();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-2.5 py-1 text-[11px] font-bold text-queens-lavenderDeep transition hover:bg-queens-lavender/40 disabled:opacity-50"
+                    title={tr(
+                      "Invia nella chat una richiesta all'amministratore del gruppo per poter aggiornare temporaneamente i punteggi",
+                      'Send a request in chat to the group admin for temporary score-editing permission'
+                    )}
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    <span>
+                      {tr('Richiedi modifica punteggi', 'Request score edit')}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Pulsante permesso temporaneo SOLO per i non-amministratori nella stagione attuale */}
-          {activeGroup && !isGroupAdmin && !isPastSeason && (
-            <div>
-              {myActiveGrant ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2.5 py-1 text-[10px] font-bold text-queens-sageDeep">
-                  <Clock className="h-3 w-3" />
-                  <span>
-                    {tr(
-                      `Punteggi attivi fino alle ${formatHourMinute(
-                        myActiveGrant.expiresAt,
-                        locale
-                      )}`,
-                      `Score edit active until ${formatHourMinute(
-                        myActiveGrant.expiresAt,
-                        locale
-                      )}`
-                    )}
-                  </span>
+          {/* Selettore Tab: Chat pulita vs Feed Attività Punteggi */}
+          <div
+            role="tablist"
+            aria-label={tr('Sezioni chat e attività', 'Chat and activity tabs')}
+            className="grid grid-cols-2 gap-1 rounded-xl border border-queens-border bg-queens-canvas p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={feedTab === 'chat'}
+              onClick={() => setFeedTab('chat')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+                feedTab === 'chat'
+                  ? 'bg-white text-queens-ink shadow-sm'
+                  : 'text-queens-muted hover:text-queens-ink'
+              }`}
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              <span>{tr('Chat', 'Chat')}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={feedTab === 'activity'}
+              onClick={() => setFeedTab('activity')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-bold transition ${
+                feedTab === 'activity'
+                  ? 'bg-white text-amber-800 shadow-sm dark:text-amber-300'
+                  : 'text-queens-muted hover:text-queens-ink'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>{tr('Attività', 'Activity')}</span>
+              {activityMessages.length > 0 && (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-extrabold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                  {activityMessages.length}
                 </span>
-              ) : myPendingRequest ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900">
-                  <Clock className="h-3 w-3" />
-                  <span>{tr('Richiesta in attesa', 'Request pending')}</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  disabled={requestBusy}
-                  onClick={() => void handleRequestScoreEdit()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-2.5 py-1 text-[11px] font-bold text-queens-lavenderDeep transition hover:bg-queens-lavender/40 disabled:opacity-50"
-                  title={tr(
-                    "Invia nella chat una richiesta all'amministratore del gruppo per poter aggiornare temporaneamente i punteggi",
-                    'Send a request in chat to the group admin for temporary score-editing permission'
-                  )}
-                >
-                  <KeyRound className="h-3 w-3" />
-                  <span>
-                    {tr('Richiedi modifica punteggi', 'Request score edit')}
-                  </span>
-                </button>
               )}
-            </div>
-          )}
+            </button>
+          </div>
         </div>
 
-        {/* Lista messaggi e blocchi di avvisi comprimibili */}
+        {/* Contenuto Tab Attivo: Chat oppure Feed Attività */}
         <div className="flex-1 space-y-2 overflow-y-auto ls-scroll pr-1">
           {!activeGroup ? (
             <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
               {tr(
-                'Crea o seleziona un gruppo per visualizzare e scrivere nella chat.',
-                'Create or select a group to view and write in the chat.'
+                'Crea o seleziona un gruppo per visualizzare chat e attività.',
+                'Create or select a group to view chat and activity.'
               )}
             </div>
+          ) : feedTab === 'activity' ? (
+            activityMessages.length === 0 ? (
+              <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
+                {tr(
+                  'Nessun aggiornamento punteggio registrato finora.',
+                  'No score updates recorded yet.'
+                )}
+              </div>
+            ) : (
+              [...activityMessages].reverse().map((notice) => (
+                <div
+                  key={notice.id}
+                  className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm dark:border-amber-500/45 dark:bg-amber-950/65 dark:text-amber-100"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-1.5 min-w-0">
+                      <Trophy className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+                      <p className="font-semibold leading-snug break-words">
+                        {localizeSystemChatMessage(
+                          notice.message,
+                          notice.kind,
+                          lang
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="text-[10px] text-amber-800/75 dark:text-amber-200/80">
+                        {formatTime(notice.createdAt, locale)}
+                      </span>
+                      {renderAdminMessageMenu(notice.id)}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )
           ) : chatBlocks.length === 0 ? (
             <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
               {tr(
@@ -1040,11 +1140,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </div>
         )}
 
-        {/* Input testo puro (+ Toggle "Scrivi avviso" esclusivo per il Creatore del gruppo) */}
-        <form
-          onSubmit={handleSend}
-          className="mt-2.5 space-y-1.5 border-t border-queens-border pt-2.5"
-        >
+        {/* Input testo puro (mostrato nel tab Chat) */}
+        {feedTab === 'chat' && (
+          <form
+            onSubmit={handleSend}
+            className="mt-2.5 space-y-1.5 border-t border-queens-border pt-2.5"
+          >
           {isGroupCreator && (
             <div className="flex items-center justify-between gap-2">
               <button
@@ -1112,6 +1213,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </button>
           </div>
         </form>
+        )}
       </section>
 
       {/* Modale conferma abbandono gruppo */}

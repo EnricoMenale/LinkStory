@@ -40,6 +40,19 @@ CREATE TABLE IF NOT EXISTS public.user_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON public.user_sessions (user_id);
 
+CREATE TABLE IF NOT EXISTS public.password_reset_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  new_password_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_password_reset_requests_status
+  ON public.password_reset_requests (status, created_at DESC);
+
+ALTER TABLE public.password_reset_requests ENABLE ROW LEVEL SECURITY;
+
 CREATE TABLE IF NOT EXISTS public.games (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   slug TEXT NOT NULL UNIQUE,
@@ -641,6 +654,328 @@ BEGIN
     'role', v_user.role,
     'createdAt', v_user.created_at
   );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_update_profile(
+  p_token TEXT,
+  p_first_name TEXT,
+  p_last_name TEXT,
+  p_username TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_first TEXT := trim(COALESCE(p_first_name, ''));
+  v_last TEXT := trim(COALESCE(p_last_name, ''));
+  v_username TEXT;
+  v_old_full TEXT;
+  v_new_full TEXT;
+  v_updated public.users;
+BEGIN
+  IF v_actor.role = 'admin' THEN
+    RAISE EXCEPTION 'L''account Admin di sistema non può modificare il proprio profilo.';
+  END IF;
+
+  IF v_first = '' THEN RAISE EXCEPTION 'Inserisci il tuo Nome.'; END IF;
+  IF v_last = '' THEN RAISE EXCEPTION 'Inserisci il tuo Cognome.'; END IF;
+  IF char_length(v_first) > 60 OR char_length(v_last) > 60 THEN
+    RAISE EXCEPTION 'Nome e Cognome non possono superare i 60 caratteri.';
+  END IF;
+
+  v_username := public._ls_validate_username(p_username);
+
+  IF LOWER(v_username) = 'admin' THEN
+    RAISE EXCEPTION 'Questo username è riservato al sistema.';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.users
+    WHERE LOWER(username) = LOWER(v_username) AND id <> v_actor.id
+  ) THEN
+    RAISE EXCEPTION 'Lo username "%" è già occupato. Scegline un altro.', v_username;
+  END IF;
+
+  v_old_full := trim(v_actor.first_name || ' ' || v_actor.last_name);
+  v_new_full := trim(v_first || ' ' || v_last);
+
+  UPDATE public.users
+  SET first_name = v_first,
+      last_name = v_last,
+      username = v_username
+  WHERE id = v_actor.id
+  RETURNING * INTO v_updated;
+
+  -- Allinea anche i testi storici degli avvisi punteggio nei gruppi dell'utente
+  IF v_actor.username <> v_username THEN
+    UPDATE public.chat_messages cm
+    SET message = '@' || v_username || substring(cm.message FROM char_length(v_actor.username) + 2)
+    WHERE cm.kind = 'score_notice'
+      AND cm.user_id = v_actor.id
+      AND cm.message LIKE '@' || v_actor.username || ' %';
+  END IF;
+
+  IF v_old_full <> v_new_full THEN
+    UPDATE public.chat_messages cm
+    SET message = replace(
+      replace(
+        cm.message,
+        'ha modificato il punteggio di ' || v_old_full || ' (',
+        'ha modificato il punteggio di ' || v_new_full || ' ('
+      ),
+      '🌟 Bonus En Plein! ' || v_old_full || ' è arrivato',
+      '🌟 Bonus En Plein! ' || v_new_full || ' è arrivato'
+    )
+    WHERE cm.kind = 'score_notice'
+      AND cm.group_id IN (
+        SELECT gm.group_id FROM public.group_members gm WHERE gm.user_id = v_actor.id
+      );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_updated.id,
+    'firstName', v_updated.first_name,
+    'lastName', v_updated.last_name,
+    'username', v_updated.username,
+    'role', v_updated.role,
+    'createdAt', v_updated.created_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_change_own_password(
+  p_token TEXT,
+  p_current_password TEXT,
+  p_new_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_hash TEXT;
+BEGIN
+  SELECT password_hash INTO v_hash
+  FROM public.user_credentials
+  WHERE user_id = v_actor.id;
+
+  IF v_hash IS NULL OR p_current_password IS NULL OR crypt(p_current_password, v_hash) <> v_hash THEN
+    RAISE EXCEPTION 'La password attuale non è corretta.';
+  END IF;
+
+  IF p_new_password IS NULL OR char_length(p_new_password) < 6 THEN
+    RAISE EXCEPTION 'La password deve contenere almeno 6 caratteri.';
+  END IF;
+
+  UPDATE public.user_credentials
+  SET password_hash = crypt(p_new_password, gen_salt('bf', 10)),
+      updated_at = NOW()
+  WHERE user_id = v_actor.id;
+
+  RETURN jsonb_build_object('ok', TRUE);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_request_password_reset(
+  p_username TEXT,
+  p_new_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_clean TEXT := trim(COALESCE(p_username, ''));
+  v_user public.users;
+BEGIN
+  IF v_clean = '' THEN
+    RAISE EXCEPTION 'Inserisci il tuo username.';
+  END IF;
+
+  IF p_new_password IS NULL OR char_length(p_new_password) < 6 THEN
+    RAISE EXCEPTION 'La password deve contenere almeno 6 caratteri.';
+  END IF;
+
+  SELECT * INTO v_user
+  FROM public.users
+  WHERE role <> 'admin' AND LOWER(username) = LOWER(v_clean);
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Nessun utente trovato con questo username.';
+  END IF;
+
+  DELETE FROM public.password_reset_requests
+  WHERE user_id = v_user.id AND status = 'pending';
+
+  INSERT INTO public.password_reset_requests (user_id, new_password_hash, status)
+  VALUES (v_user.id, crypt(p_new_password, gen_salt('bf', 10)), 'pending');
+
+  RETURN jsonb_build_object('ok', TRUE);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_admin_list_users(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', u.id,
+          'firstName', u.first_name,
+          'lastName', u.last_name,
+          'username', u.username,
+          'role', u.role,
+          'createdAt', u.created_at
+        ) ORDER BY LOWER(u.first_name), LOWER(u.last_name)
+      )
+      FROM public.users u
+      WHERE u.role <> 'admin'
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_admin_reset_user_password(
+  p_token TEXT,
+  p_target_user_id UUID,
+  p_new_password TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_target public.users;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  IF p_new_password IS NULL OR char_length(p_new_password) < 6 THEN
+    RAISE EXCEPTION 'La password deve contenere almeno 6 caratteri.';
+  END IF;
+
+  SELECT * INTO v_target
+  FROM public.users
+  WHERE id = p_target_user_id AND role <> 'admin';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Utente non trovato.';
+  END IF;
+
+  UPDATE public.user_credentials
+  SET password_hash = crypt(p_new_password, gen_salt('bf', 10)),
+      updated_at = NOW()
+  WHERE user_id = v_target.id;
+
+  DELETE FROM public.user_sessions WHERE user_id = v_target.id;
+  DELETE FROM public.password_reset_requests WHERE user_id = v_target.id AND status = 'pending';
+
+  RETURN jsonb_build_object('ok', TRUE);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_admin_list_password_reset_requests(p_token TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  RETURN COALESCE(
+    (
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', r.id,
+          'userId', u.id,
+          'username', u.username,
+          'userFullName', trim(u.first_name || ' ' || u.last_name),
+          'status', r.status,
+          'createdAt', r.created_at
+        ) ORDER BY r.created_at DESC
+      )
+      FROM public.password_reset_requests r
+      JOIN public.users u ON u.id = r.user_id
+      WHERE r.status = 'pending' AND u.role <> 'admin'
+    ),
+    '[]'::jsonb
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ls_admin_resolve_password_reset_request(
+  p_token TEXT,
+  p_request_id UUID,
+  p_decision TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_req public.password_reset_requests;
+BEGIN
+  IF v_actor.role <> 'admin' THEN
+    RAISE EXCEPTION 'Spiacente, solo l''Admin ha accesso a questa funzione';
+  END IF;
+
+  SELECT * INTO v_req
+  FROM public.password_reset_requests
+  WHERE id = p_request_id AND status = 'pending';
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Richiesta non trovata o già gestita.';
+  END IF;
+
+  IF p_decision = 'approve' THEN
+    UPDATE public.user_credentials
+    SET password_hash = v_req.new_password_hash,
+        updated_at = NOW()
+    WHERE user_id = v_req.user_id;
+
+    DELETE FROM public.user_sessions WHERE user_id = v_req.user_id;
+
+    UPDATE public.password_reset_requests
+    SET status = 'approved'
+    WHERE id = v_req.id;
+  ELSIF p_decision = 'reject' THEN
+    UPDATE public.password_reset_requests
+    SET status = 'rejected'
+    WHERE id = v_req.id;
+  ELSE
+    RAISE EXCEPTION 'Decisione non valida.';
+  END IF;
+
+  RETURN jsonb_build_object('ok', TRUE);
 END;
 $$;
 
@@ -2159,7 +2494,36 @@ BEGIN
       ELSE '[]'::jsonb
     END,
     'daysFirstByScope', public._ls_compute_days_first_by_scope(p_group_id, v_target_season),
-    'playerMedals', public._ls_compute_player_medals(p_group_id)
+    'playerMedals', public._ls_compute_player_medals(p_group_id),
+    'dailySnapshots', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'gameId', ds.game_id,
+            'userId', ds.user_id,
+            'puzzleDay', to_char(ds.puzzle_day, 'YYYY-MM-DD'),
+            'points', ds.points
+          ) ORDER BY ds.puzzle_day ASC
+        )
+        FROM public.daily_score_snapshots ds
+        WHERE ds.group_id = p_group_id AND ds.season_number = v_target_season
+      ),
+      '[]'::jsonb
+    ),
+    'dailyBonusDates', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'userId', b.user_id,
+            'puzzleDay', to_char(b.day_date, 'YYYY-MM-DD'),
+            'points', b.points
+          ) ORDER BY b.day_date ASC
+        )
+        FROM public.daily_sweep_bonuses b
+        WHERE b.group_id = p_group_id AND b.season_number = v_target_season
+      ),
+      '[]'::jsonb
+    )
   );
 END;
 $$;
@@ -2880,7 +3244,14 @@ GRANT EXECUTE ON FUNCTION public.ls_register(TEXT, TEXT, TEXT, TEXT) TO anon, au
 GRANT EXECUTE ON FUNCTION public.ls_login(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_logout(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_me(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_update_profile(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_change_own_password(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_request_password_reset(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_admin_create_user(TEXT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_admin_list_users(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_admin_reset_user_password(TEXT, UUID, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_admin_list_password_reset_requests(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_admin_resolve_password_reset_request(TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_lookup_user(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_search_users(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_list_seasons(TEXT) TO anon, authenticated;
@@ -2958,14 +3329,18 @@ VALUES
   ('zip',      'Zip',      2, '/assets/games/zip.png',      '#F4CC98', 5)
 ON CONFLICT (slug) DO NOTHING;
 
--- Backfill idempotente degli snapshot giornalieri dagli avvisi in chat (es. gruppo UNIPI / UniPisa) e dai punteggi attuali
+-- Backfill completo e idempotente della Stagione 1 (e stagioni successive) dagli avvisi attività in chat_messages e dai punteggi attuali:
+-- garantisce che al deploy online Curva Stagione, Wrapped, Testa a Testa, Record, Giorni da 1° e Medaglie abbiano già tutto lo storico reale!
 DO $$
 DECLARE
   v_msg RECORD;
   v_match TEXT[];
   v_user_id UUID;
   v_game_id UUID;
+  v_game_weight INTEGER;
+  v_season_num INTEGER;
   v_day DATE;
+  v_from_pts INTEGER;
   v_pts INTEGER;
 BEGIN
   FOR v_msg IN
@@ -2975,12 +3350,25 @@ BEGIN
     ORDER BY cm.created_at ASC
   LOOP
     v_day := public._ls_puzzle_day(v_msg.created_at);
+    SELECT COALESCE(
+      (
+        SELECT s.number
+        FROM public.seasons s
+        WHERE s.started_at <= v_msg.created_at + INTERVAL '1 minute'
+          AND (s.ended_at IS NULL OR v_msg.created_at <= s.ended_at + INTERVAL '1 minute')
+        ORDER BY s.number DESC
+        LIMIT 1
+      ),
+      1
+    ) INTO v_season_num;
+
     v_match := regexp_match(
       v_msg.message,
       '^@\S+\s+ha modificato il punteggio di\s+(.+?)\s+\((.+?)\)\s+da\s+(\d+)\s+a\s+(\d+)$'
     );
 
     IF v_match IS NOT NULL THEN
+      v_from_pts := v_match[3]::INTEGER;
       v_pts := v_match[4]::INTEGER;
 
       SELECT gm.user_id INTO v_user_id
@@ -2988,26 +3376,58 @@ BEGIN
       JOIN public.users u ON u.id = gm.user_id
       WHERE gm.group_id = v_msg.group_id
         AND u.role <> 'admin'
-        AND LOWER(btrim(u.first_name || ' ' || u.last_name)) = LOWER(btrim(v_match[1]))
+        AND regexp_replace(LOWER(btrim(u.first_name || ' ' || u.last_name)), '\s+', ' ', 'g')
+            = regexp_replace(LOWER(btrim(v_match[1])), '\s+', ' ', 'g')
       LIMIT 1;
 
-      SELECT g.id INTO v_game_id
+      SELECT g.id, g.points_per_win INTO v_game_id, v_game_weight
       FROM public.games g
-      WHERE LOWER(g.name) = LOWER(btrim(v_match[2]))
+      WHERE regexp_replace(LOWER(btrim(g.name)), '\s+', ' ', 'g')
+            = regexp_replace(LOWER(btrim(v_match[2])), '\s+', ' ', 'g')
       LIMIT 1;
 
       IF v_user_id IS NOT NULL AND v_game_id IS NOT NULL THEN
+        -- Se il primissimo avviso per questo utente/gioco partiva già da un punteggio > 0 (punti pre-avvisi),
+        -- inserisce lo snapshot baseline sul giorno precedente per non gonfiare il delta del primo giorno!
+        IF v_from_pts > 0 AND NOT EXISTS (
+          SELECT 1 FROM public.daily_score_snapshots d0
+          WHERE d0.group_id = v_msg.group_id
+            AND d0.season_number = v_season_num
+            AND d0.game_id = v_game_id
+            AND d0.user_id = v_user_id
+            AND d0.puzzle_day <= v_day
+        ) THEN
+          INSERT INTO public.daily_score_snapshots (
+            group_id, season_number, game_id, user_id, puzzle_day, points, updated_at
+          )
+          VALUES (
+            v_msg.group_id, v_season_num, v_game_id, v_user_id, (v_day - 1), v_from_pts, v_msg.created_at - INTERVAL '1 day'
+          )
+          ON CONFLICT DO NOTHING;
+        END IF;
+
         INSERT INTO public.daily_score_snapshots (
           group_id, season_number, game_id, user_id, puzzle_day, points, updated_at
         )
         VALUES (
-          v_msg.group_id, 1, v_game_id, v_user_id, v_day, v_pts, v_msg.created_at
+          v_msg.group_id, v_season_num, v_game_id, v_user_id, v_day, v_pts, v_msg.created_at
         )
         ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
         DO UPDATE SET
           points = EXCLUDED.points,
           updated_at = GREATEST(public.daily_score_snapshots.updated_at, EXCLUDED.updated_at)
         WHERE EXCLUDED.updated_at >= public.daily_score_snapshots.updated_at;
+
+        -- Ricostruisce anche i 1° posti giornalieri (+3 pt su scala 1, +6 pt su scala 2)
+        IF (v_pts - v_from_pts) = (3 * v_game_weight) THEN
+          INSERT INTO public.daily_first_places (
+            group_id, season_number, day_date, game_id, user_id, created_at
+          )
+          VALUES (
+            v_msg.group_id, v_season_num, v_day, v_game_id, v_user_id, v_msg.created_at
+          )
+          ON CONFLICT DO NOTHING;
+        END IF;
       END IF;
     ELSE
       v_match := regexp_match(
@@ -3021,19 +3441,20 @@ BEGIN
         JOIN public.users u ON u.id = gm.user_id
         WHERE gm.group_id = v_msg.group_id
           AND u.role <> 'admin'
-          AND LOWER(btrim(u.first_name || ' ' || u.last_name)) = LOWER(btrim(v_match[1]))
+          AND regexp_replace(LOWER(btrim(u.first_name || ' ' || u.last_name)), '\s+', ' ', 'g')
+              = regexp_replace(LOWER(btrim(v_match[1])), '\s+', ' ', 'g')
         LIMIT 1;
 
         IF v_user_id IS NOT NULL THEN
           INSERT INTO public.daily_sweep_bonuses (group_id, season_number, day_date, user_id, points, created_at)
-          VALUES (v_msg.group_id, 1, v_day, v_user_id, v_pts, v_msg.created_at)
+          VALUES (v_msg.group_id, v_season_num, v_day, v_user_id, v_pts, v_msg.created_at)
           ON CONFLICT DO NOTHING;
         END IF;
       END IF;
     END IF;
   END LOOP;
 
-  -- Fallback per eventuali punteggi attuali privi di snapshot (es. avvisi eliminati)
+  -- Fallback e riallineamento finale coi punteggi attuali in public.scores (es. se un avviso è stato eliminato)
   INSERT INTO public.daily_score_snapshots (
     group_id, season_number, game_id, user_id, puzzle_day, points, updated_at
   )

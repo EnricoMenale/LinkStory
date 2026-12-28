@@ -21,6 +21,7 @@ interface HeaderProps {
   onManageGroupClick: () => void;
   onAddGameClick: () => void;
   onAddUserClick: () => void;
+  onOpenEditProfileClick?: () => void;
   onLogout: () => void;
 }
 
@@ -37,6 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
   onManageGroupClick,
   onAddGameClick,
   onAddUserClick,
+  onOpenEditProfileClick,
   onLogout,
 }) => {
   const { tr } = usePreferences();
@@ -155,14 +157,32 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Blocco Utente + Tendina Stagioni + Casella Posta + Toggle Tema & Lingua */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-2.5 py-1.5 text-xs font-semibold text-queens-ink">
-              {isSystemAdmin && (
-                <ShieldCheck className="h-3.5 w-3.5 text-queens-skyDeep" />
-              )}
-              <span className="max-w-[110px] sm:max-w-[150px] truncate">
-                {getDisplayName(currentUser)}
-              </span>
-            </div>
+            {isSystemAdmin || !onOpenEditProfileClick ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-2.5 py-1.5 text-xs font-semibold text-queens-ink">
+                {isSystemAdmin && (
+                  <ShieldCheck className="h-3.5 w-3.5 text-queens-skyDeep" />
+                )}
+                <span className="max-w-[110px] sm:max-w-[150px] truncate">
+                  {getDisplayName(currentUser)}
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenEditProfileClick}
+                aria-label={tr('Modifica profilo', 'Edit profile')}
+                title={tr(
+                  'Modifica Nome, Cognome, Username o Password',
+                  'Edit First Name, Last Name, Username, or Password'
+                )}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-queens-border bg-queens-canvas px-2.5 py-1.5 text-xs font-semibold text-queens-ink transition hover:border-queens-sky hover:bg-queens-skySoft/60"
+              >
+                <span className="max-w-[110px] sm:max-w-[150px] truncate">
+                  {getDisplayName(currentUser)}
+                </span>
+                <Pencil className="h-3 w-3 shrink-0 text-queens-muted" />
+              </button>
+            )}
 
             <SeasonSelector
               seasons={seasons}

@@ -17,8 +17,30 @@ function createInProcessRepo(
     login: async (input) => store.login(input),
     logout: async (token) => store.logout(token),
     getMe: async (token) => store.authenticateToken(token),
+    updateProfile: async (token, input) =>
+      store.updateProfile(store.authenticateToken(token), input),
+    changeOwnPassword: async (token, currentPw, newPw) =>
+      store.changeOwnPassword(store.authenticateToken(token), currentPw, newPw),
+    requestPasswordReset: async (username, newPw) =>
+      store.requestPasswordReset(username, newPw),
     adminCreateUser: async (token, input) =>
       store.adminCreateUser(store.authenticateToken(token), input),
+    adminListUsers: async (token) =>
+      store.adminListUsers(store.authenticateToken(token)),
+    adminResetUserPassword: async (token, targetUserId, newPw) =>
+      store.adminResetUserPassword(
+        store.authenticateToken(token),
+        targetUserId,
+        newPw
+      ),
+    adminListPasswordResetRequests: async (token) =>
+      store.adminListPasswordResetRequests(store.authenticateToken(token)),
+    adminResolvePasswordResetRequest: async (token, requestId, decision) =>
+      store.adminResolvePasswordResetRequest(
+        store.authenticateToken(token),
+        requestId,
+        decision
+      ),
     lookupUserByUsername: async (token, username) =>
       store.lookupUserByUsername(store.authenticateToken(token), username),
     searchUsers: async (token, query) =>
@@ -316,11 +338,19 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     fireEvent.animationIteration(marqueeTrack);
     expect(banner.textContent).not.toBe(initialBannerText);
 
+    // Nella Chat pulita i log automatici dei punteggi non interrompono più le conversazioni: sono nel tab Attività!
+    expect(
+      screen.queryByText(
+        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+      )
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Attività/i }));
     expect(
       screen.getByText(
         '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
       )
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /^Chat$/i }));
 
     // 4. Disattiva 2 giochi (Queens -6pt e Patches -4pt) -> Marco scende a 3 pt e resta stabile durante il polling
     await waitFor(() => {
@@ -377,13 +407,14 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(screen.getByText(/\(modificato\)/i)).toBeInTheDocument();
     });
 
-    // 6. Marco (Admin del gruppo) vede la piccola tendina su avvisi e messaggi e può eliminarli singolarmente con conferma
+    // 6. Marco (Admin del gruppo) può aprire il tab Attività ed eliminare singolarmente un log con conferma
+    fireEvent.click(screen.getByRole('tab', { name: /Attività/i }));
     const firstMenuTriggers = screen.getAllByRole('button', {
       name: /Opzioni messaggio/i,
     });
-    expect(firstMenuTriggers.length).toBeGreaterThanOrEqual(5);
-    // Elimina il primo avviso punteggio confermando nella modale "Sei sicuro..."
-    fireEvent.click(firstMenuTriggers[0]);
+    expect(firstMenuTriggers.length).toBeGreaterThanOrEqual(4);
+    // In Attività (ordine dal più recente al più vecchio) eliminiamo l'ultimo elemento (SumBreak da 0 a 3)
+    fireEvent.click(firstMenuTriggers[firstMenuTriggers.length - 1]);
     fireEvent.click(screen.getByRole('menuitem', { name: /Elimina/i }));
     fireEvent.click(screen.getByRole('button', { name: /Conferma elimina/i }));
     await waitFor(() => {
@@ -639,41 +670,21 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(screen.getByRole('button', { name: /Log out/i })).toBeInTheDocument();
 
-    // 3. Verifica che anche un utente normale veda le due tendine separate sopra le serie di avvisi (3 e 2):
-    const hideSeries1 = screen.getByRole('button', {
-      name: /Hide notices \(3\)/i,
-    });
-    const hideSeries2 = screen.getByRole('button', {
-      name: /Hide notices \(2\)/i,
-    });
-    expect(hideSeries1).toBeInTheDocument();
-    expect(hideSeries2).toBeInTheDocument();
-
-    // Nasconde solo la prima serie (3 avvisi): il messaggio normale e la seconda serie restano visibili!
-    fireEvent.click(hideSeries1);
-    expect(
-      screen.getByRole('button', { name: /Show notices \(3\)/i })
-    ).toBeInTheDocument();
+    // 3. Verifica che la Chat mostri subito il messaggio reale senza essere spezzata dai log punteggio, mentre il tab Activity contiene i 5 log!
+    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
     expect(
       screen.queryByText(/updated Marco Rossi's score \(SumBreak\)/i)
     ).not.toBeInTheDocument();
-    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
-    expect(
-      screen.getByText(/updated Marco Rossi's score \(Patches\)/i)
-    ).toBeInTheDocument();
 
-    // Nasconde anche la seconda serie -> resta visibile solo il messaggio reale dell'utente!
-    fireEvent.click(hideSeries2);
-    expect(
-      screen.queryByText(/updated Marco Rossi's score \(Patches\)/i)
-    ).not.toBeInTheDocument();
-    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
-
-    // Ri-espande la prima serie con "Show notices (3)"
-    fireEvent.click(screen.getByRole('button', { name: /Show notices \(3\)/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Activity/i }));
     expect(
       screen.getByText(/updated Marco Rossi's score \(SumBreak\)/i)
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/updated Marco Rossi's score \(Patches\)/i)
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /^Chat$/i }));
+    expect(screen.getByText('Grande sfida oggi!')).toBeInTheDocument();
 
     // 4. Torna a Light Mode e Italiano dalla Home -> facendo Log out, la pagina Login mantiene Light Mode e Italiano!
     fireEvent.click(screen.getByRole('button', { name: /Theme:/i }));
@@ -736,9 +747,12 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       expect(
         screen.getByText(/📢 @marco_r: Finale di stagione stasera!/i)
       ).toBeInTheDocument();
-      // 5 avvisi punteggio + 1 avviso bonus + 1 avviso creatore = 7 avvisi consecutivi nello stesso blocco!
+      // Solo l'avviso umano del creatore compare in Chat sotto "Nascondi avvisi (1)", mentre i 6 log punteggio/bonus sono nel tab Attività!
       expect(
-        screen.getByRole('button', { name: /Nascondi avvisi \(7\)/i })
+        screen.getByRole('button', { name: /Nascondi avvisi \(1\)/i })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('tab', { name: /Attività 6/i })
       ).toBeInTheDocument();
     });
 
@@ -814,7 +828,12 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       name: 'Gruppo Avvisi',
       memberUsernames: [],
     });
-    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+    store.sendChatMessage(
+      marco.user,
+      group.id,
+      'Comunicazione importante del fondatore!',
+      true
+    );
 
     render(<App />);
 
@@ -829,16 +848,16 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     await waitFor(() => {
       expect(
         screen.getByText(
-          '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+          '📢 @marco_r: Comunicazione importante del fondatore!'
         )
       ).toBeInTheDocument();
     });
 
-    // Nasconde gli avvisi
+    // Nasconde gli avvisi del creatore
     fireEvent.click(screen.getByRole('button', { name: /Nascondi avvisi \(1\)/i }));
     expect(
       screen.queryByText(
-        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+        '📢 @marco_r: Comunicazione importante del fondatore!'
       )
     ).not.toBeInTheDocument();
     expect(
@@ -861,7 +880,7 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     });
     expect(
       screen.queryByText(
-        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+        '📢 @marco_r: Comunicazione importante del fondatore!'
       )
     ).not.toBeInTheDocument();
 
@@ -869,7 +888,7 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     fireEvent.click(screen.getByRole('button', { name: /Mostra avvisi \(1\)/i }));
     expect(
       screen.getByText(
-        '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+        '📢 @marco_r: Comunicazione importante del fondatore!'
       )
     ).toBeInTheDocument();
 
@@ -884,7 +903,7 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     await waitFor(() => {
       expect(
         screen.getByText(
-          '@marco_r ha modificato il punteggio di Marco Rossi (Queens) da 0 a 6'
+          '📢 @marco_r: Comunicazione importante del fondatore!'
         )
       ).toBeInTheDocument();
     });
@@ -1180,5 +1199,223 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
         .getByAltText('Bacheca trofei ancora vuota')
         .getAttribute('src')
     ).toBe('/assets/medals/empty-case.png');
+  });
+
+  it('espone Curva Stagione, Testa a Testa con Radar/Archetipi, Achievement in corsa, Season Wrapped e Card Podio', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'UniPisa Big Update',
+      memberUsernames: ['elena_n'],
+    });
+    store.respondGroupInvitation(
+      elena.user,
+      store.listMyPendingInvitations(elena.user)[0].id,
+      'accept'
+    );
+
+    for (const g of store.listGames()) {
+      store.awardPlacement(marco.user, group.id, g.id, marco.user.id, 1);
+    }
+    store.awardPlacement(marco.user, group.id, 'game-zip', elena.user.id, 2);
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+      ).toBeInTheDocument();
+    });
+
+    // 1. Achievement intermedi in corsa + Record Personali + Zoom grande medaglia con descrizione sotto
+    fireEvent.click(
+      screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
+    );
+    expect(screen.getByText('En Plein')).toBeInTheDocument();
+    expect(screen.getByText('Pentatleta Completo')).toBeInTheDocument();
+    expect(screen.getByText('Signore degli En Plein')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Record Personali \(Stagione 1\)/i)
+    ).toBeInTheDocument();
+
+    // Cliccando su una medaglia/achievement si apre il pop-up zoom grande con la descrizione sotto!
+    fireEvent.click(screen.getByText('En Plein'));
+    expect(
+      screen.getByRole('dialog', { name: /Dettaglio medaglia: En Plein/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/vale \+3 punti bonus in Classifica Generale/i)
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /Torna al Medagliere/i })
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
+
+    // 2. Curva della Stagione (Race Chart)
+    fireEvent.click(screen.getByRole('tab', { name: /Curva Stagione/i }));
+    expect(
+      screen.getByText(/Curva della Stagione 1 — Classifica Generale/i)
+    ).toBeInTheDocument();
+
+    // 3. Testa a Testa (1 vs 1) + Radar sovrapposto
+    fireEvent.click(screen.getByRole('tab', { name: /Testa a Testa/i }));
+    expect(screen.getByText(/Confronto Gioco per Gioco/i)).toBeInTheDocument();
+    expect(screen.getByText(/% Vittorie Dirette/i)).toBeInTheDocument();
+
+    // 4. Season Wrapped con slide e premi ironici
+    fireEvent.click(
+      screen.getByRole('button', { name: /Season 1 Wrapped/i })
+    );
+    expect(screen.getByText(/Stagione 1 in Numeri/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Avanti/i }));
+    expect(
+      screen.getByText(/Il Podio della Stagione 1/i)
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Avanti/i }));
+    expect(screen.getByText('Re della Costanza')).toBeInTheDocument();
+    expect(screen.getByText('Eterno Secondo')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Avanti/i }));
+    expect(screen.getByText(/Il tuo Archetipo Ufficiale/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Chiudi Wrapped/i })[0]
+    );
+
+    // 5. Card del Podio Esportabile
+    fireEvent.click(
+      screen.getByRole('button', { name: /Esporta immagine/i })
+    );
+    expect(screen.getByText(/Esporta Card del Podio/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Podio del Giorno/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Scarica PNG/i })
+    ).toBeInTheDocument();
+  });
+
+  it('consente di modificare Nome, Cognome e Username (solo se univoco) e di recuperare una password dimenticata tramite approvazione Admin', async () => {
+    store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+
+    render(<App />);
+
+    // 1. Marco dimentica la password: usa "Password dimenticata?" dal Login
+    fireEvent.click(
+      screen.getByRole('button', { name: /Password dimenticata\?/i })
+    );
+    fireEvent.change(screen.getByLabelText(/Il tuo Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/Nuova password desiderata/i), {
+      target: { value: 'nuovapass999' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Invia richiesta reset/i })
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Richiesta inviata con successo!/i)
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Torna al Login/i }));
+
+    // 2. Admin entra e approva il cambio password di Marco
+    fireEvent.change(screen.getByLabelText(/^Username/i), {
+      target: { value: 'Admin' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: '689951' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Approva cambio password/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Approva cambio password/i })
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: /Approva cambio password/i })
+      ).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Esci/i }));
+
+    // 3. Marco accede subito con la nuova password "nuovapass999" e modifica Nome, Cognome e Username
+    const loginUser = await screen.findByLabelText(/^Username/i);
+    fireEvent.change(loginUser, { target: { value: 'marco_r' } });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: 'nuovapass999' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Modifica profilo/i })
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Modifica profilo/i }));
+    fireEvent.change(screen.getByLabelText(/^Nome$/i), {
+      target: { value: 'Marco Aurelio' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Cognome$/i), {
+      target: { value: 'Rossini' },
+    });
+    // Tenta prima uno username già occupato ("elena_n") -> bloccato!
+    fireEvent.change(screen.getByLabelText(/Username \(univoco\)/i), {
+      target: { value: 'elena_n' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Salva dati profilo/i })
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/già occupato/i)).toBeInTheDocument();
+    });
+
+    // Sceglie uno username univoco ("marco_pro") -> aggiornato ovunque!
+    fireEvent.change(screen.getByLabelText(/Username \(univoco\)/i), {
+      target: { value: 'marco_pro' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Salva dati profilo/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Marco Aurelio Rossini')).toBeInTheDocument();
+    });
   });
 });

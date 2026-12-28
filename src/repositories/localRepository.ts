@@ -9,11 +9,13 @@ import type {
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PasswordResetRequest,
   PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
   Season,
+  UpdateProfileInput,
   User,
 } from '../types/models';
 import type { LinkStoryRepository } from './types';
@@ -76,6 +78,37 @@ export class LocalApiRepository implements LinkStoryRepository {
     return res.user;
   }
 
+  async updateProfile(token: string, input: UpdateProfileInput): Promise<User> {
+    const res = await apiRequest<{ user: User }>('/api/auth/profile', {
+      method: 'PUT',
+      token,
+      body: input,
+    });
+    return res.user;
+  }
+
+  async changeOwnPassword(
+    token: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    await apiRequest('/api/auth/password', {
+      method: 'PUT',
+      token,
+      body: { currentPassword, newPassword },
+    });
+  }
+
+  async requestPasswordReset(
+    username: string,
+    newPassword: string
+  ): Promise<void> {
+    await apiRequest('/api/auth/password-reset-requests', {
+      method: 'POST',
+      body: { username, newPassword },
+    });
+  }
+
   async adminCreateUser(token: string, input: RegisterInput): Promise<User> {
     const res = await apiRequest<{ user: User }>('/api/users', {
       method: 'POST',
@@ -83,6 +116,50 @@ export class LocalApiRepository implements LinkStoryRepository {
       body: input,
     });
     return res.user;
+  }
+
+  async adminListUsers(token: string): Promise<User[]> {
+    const res = await apiRequest<{ users: User[] }>('/api/admin/users', {
+      token,
+    });
+    return res.users;
+  }
+
+  async adminResetUserPassword(
+    token: string,
+    targetUserId: string,
+    newPassword: string
+  ): Promise<void> {
+    await apiRequest(`/api/admin/users/${encodeURIComponent(targetUserId)}/password`, {
+      method: 'PUT',
+      token,
+      body: { newPassword },
+    });
+  }
+
+  async adminListPasswordResetRequests(
+    token: string
+  ): Promise<PasswordResetRequest[]> {
+    const res = await apiRequest<{ requests: PasswordResetRequest[] }>(
+      '/api/admin/password-reset-requests',
+      { token }
+    );
+    return res.requests;
+  }
+
+  async adminResolvePasswordResetRequest(
+    token: string,
+    requestId: string,
+    decision: 'approve' | 'reject'
+  ): Promise<void> {
+    await apiRequest(
+      `/api/admin/password-reset-requests/${encodeURIComponent(requestId)}`,
+      {
+        method: 'POST',
+        token,
+        body: { decision },
+      }
+    );
   }
 
   async lookupUserByUsername(token: string, username: string): Promise<User | null> {

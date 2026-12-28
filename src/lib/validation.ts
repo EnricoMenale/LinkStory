@@ -1,4 +1,4 @@
-import type { RegisterInput } from '../types/models';
+import type { RegisterInput, UpdateProfileInput } from '../types/models';
 
 export interface ValidationResult {
   valid: boolean;
@@ -60,6 +60,22 @@ export function validatePassword(password: string): ValidationResult {
     };
   }
   return { valid: true };
+}
+
+export function validateProfileInput(input: UpdateProfileInput): ValidationResult {
+  if (!input.firstName.trim()) {
+    return { valid: false, error: 'Inserisci il tuo Nome.' };
+  }
+  if (!input.lastName.trim()) {
+    return { valid: false, error: 'Inserisci il tuo Cognome.' };
+  }
+  if (input.firstName.trim().length > 60 || input.lastName.trim().length > 60) {
+    return {
+      valid: false,
+      error: 'Nome e Cognome non possono superare i 60 caratteri.',
+    };
+  }
+  return validateUsername(input.username);
 }
 
 export function validateRegistrationInput(input: RegisterInput): ValidationResult {

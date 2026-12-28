@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:local": "tsx server/seedDemo.ts && concurrently -k -n API,WEB -c cyan,green \"LINKSTORY_DB_PATH=data/linkstory-local-demo.json tsx watch server/index.ts\" \"VITE_FORCE_LOCAL=true vite\"",
+    "seed:local": "tsx server/seedDemo.ts --reset",
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "build": "tsc --noEmit && vite build",

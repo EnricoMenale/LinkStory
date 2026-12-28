@@ -10,11 +10,13 @@ import type {
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PasswordResetRequest,
   PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
   Season,
+  UpdateProfileInput,
   User,
 } from '../types/models';
 import type { LinkStoryRepository } from './types';
@@ -61,6 +63,37 @@ export class SupabaseRepository implements LinkStoryRepository {
     return this.rpc<User>('ls_me', { p_token: token });
   }
 
+  async updateProfile(token: string, input: UpdateProfileInput): Promise<User> {
+    return this.rpc<User>('ls_update_profile', {
+      p_token: token,
+      p_first_name: input.firstName,
+      p_last_name: input.lastName,
+      p_username: input.username,
+    });
+  }
+
+  async changeOwnPassword(
+    token: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    await this.rpc('ls_change_own_password', {
+      p_token: token,
+      p_current_password: currentPassword,
+      p_new_password: newPassword,
+    });
+  }
+
+  async requestPasswordReset(
+    username: string,
+    newPassword: string
+  ): Promise<void> {
+    await this.rpc('ls_request_password_reset', {
+      p_username: username,
+      p_new_password: newPassword,
+    });
+  }
+
   async adminCreateUser(token: string, input: RegisterInput): Promise<User> {
     return this.rpc<User>('ls_admin_create_user', {
       p_token: token,
@@ -68,6 +101,43 @@ export class SupabaseRepository implements LinkStoryRepository {
       p_last_name: input.lastName,
       p_username: input.username,
       p_password: input.password,
+    });
+  }
+
+  async adminListUsers(token: string): Promise<User[]> {
+    return this.rpc<User[]>('ls_admin_list_users', { p_token: token });
+  }
+
+  async adminResetUserPassword(
+    token: string,
+    targetUserId: string,
+    newPassword: string
+  ): Promise<void> {
+    await this.rpc('ls_admin_reset_user_password', {
+      p_token: token,
+      p_target_user_id: targetUserId,
+      p_new_password: newPassword,
+    });
+  }
+
+  async adminListPasswordResetRequests(
+    token: string
+  ): Promise<PasswordResetRequest[]> {
+    return this.rpc<PasswordResetRequest[]>(
+      'ls_admin_list_password_reset_requests',
+      { p_token: token }
+    );
+  }
+
+  async adminResolvePasswordResetRequest(
+    token: string,
+    requestId: string,
+    decision: 'approve' | 'reject'
+  ): Promise<void> {
+    await this.rpc('ls_admin_resolve_password_reset_request', {
+      p_token: token,
+      p_request_id: requestId,
+      p_decision: decision,
     });
   }
 

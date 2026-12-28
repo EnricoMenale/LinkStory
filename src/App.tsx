@@ -9,29 +9,41 @@ import React, {
 import {
   Archive,
   Calendar,
+  Check,
   Clock,
   Crown,
   Flag,
   Gamepad2,
+  Image as ImageIcon,
   KeyRound,
   Lock,
   Mail,
   MessageSquareText,
   Plus,
+  Search,
   ShieldCheck,
+  Sparkles,
+  Swords,
+  TrendingUp,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { ConfirmModal } from './components/ConfirmModal';
+import { EditProfileModal } from './components/EditProfileModal';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { LeaderCongratsBanner } from './components/LeaderCongratsBanner';
 import { Podium } from './components/Podium';
 import { GameToggleBar } from './components/GameToggleBar';
 import { LeaderboardList } from './components/LeaderboardList';
+import { HeadToHeadView } from './components/HeadToHeadView';
 import { PlayerMedalsModal } from './components/PlayerMedalsModal';
 import { ScoreInteractionsModal } from './components/ScoreInteractionsModal';
+import { SeasonRaceChart } from './components/SeasonRaceChart';
+import { SeasonWrappedModal } from './components/SeasonWrappedModal';
+import { SharePodiumModal } from './components/SharePodiumModal';
 import { RightPanel } from './components/RightPanel';
 import {
   AddGameModal,
@@ -41,7 +53,16 @@ import {
   ManageGroupMembersModal,
   SeasonDeadlineModal,
 } from './components/AdminModals';
-import { isGroupAdminUser } from './lib/constants';
+import { getDisplayName, isGroupAdminUser } from './lib/constants';
+import {
+  buildSeasonRaceSeries,
+  computeDailyPodiumSnapshot,
+  computeIntermediateAchievements,
+  computePlayerPersonalRecords,
+  computePlayerRadarProfile,
+  computeSeasonWrapped,
+  getPuzzleDayKey,
+} from './lib/analytics';
 import { PreferencesProvider, usePreferences } from './lib/preferences';
 import {
   computeLeaderboard,
@@ -61,7 +82,9 @@ import type {
   PodiumPlace,
   RegisterInput,
   Season,
+  UpdateProfileInput,
   User,
+  PasswordResetRequest,
 } from './types/models';
 
 const SESSION_TOKEN_KEY = 'linkstory_session_token';
@@ -131,6 +154,24 @@ function AppInner() {
   const [medalsTargetUserId, setMedalsTargetUserId] = useState<string | null>(
     null
   );
+  const [centerMode, setCenterMode] = useState<'standings' | 'race' | 'h2h'>(
+    'standings'
+  );
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [sharePodiumOpen, setSharePodiumOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+
+  // Stato Admin di sistema: gestione utenti e richieste reset password
+  const [adminUsers, setAdminUsers] = useState<User[]>([]);
+  const [passwordResetRequests, setPasswordResetRequests] = useState<
+    PasswordResetRequest[]
+  >([]);
+  const [adminUserSearch, setAdminUserSearch] = useState('');
+  const [directResetUserId, setDirectResetUserId] = useState<string | null>(
+    null
+  );
+  const [directResetPw, setDirectResetPw] = useState('');
+  const [adminResetBusyId, setAdminResetBusyId] = useState<string | null>(null);
 
   // Toast feedback discreto
   const [toast, setToast] = useState<string | null>(null);
@@ -312,6 +353,15 @@ function AppInner() {
 
       setGames(loadedGames);
       setMyInvitations(loadedInvitations);
+
+      if (currentUser.role === 'admin') {
+        const [allUsers, resetReqs] = await Promise.all([
+          repo.adminListUsers(token),
+          repo.adminListPasswordResetRequests(token),
+        ]);
+        setAdminUsers(allUsers);
+        setPasswordResetRequests(resetReqs);
+      }
 
       if (knownGameIdsRef.current === null) {
         knownGameIdsRef.current = new Set(loadedGames.map((g) => g.id));
@@ -748,6 +798,78 @@ function AppInner() {
     );
   };
 
+  const handleSaveProfile = async (input: UpdateProfileInput) => {
+    if (!token) return;
+    const updatedUser = await repo.updateProfile(token, input);
+    setCurrentUser(updatedUser);
+    await refreshCoreData();
+    await refreshSnapshot();
+    showToast(
+      tr('Profilo aggiornato con successo!', 'Profile updated successfully!')
+    );
+  };
+
+  const handleChangeOwnPassword = async (
+    currentPassword: string,
+    newPassword: string
+  ) => {
+    if (!token) return;
+    await repo.changeOwnPassword(token, currentPassword, newPassword);
+    showToast(
+      tr('Password aggiornata con successo!', 'Password updated successfully!')
+    );
+  };
+
+  const handleResolveResetRequest = async (
+    requestId: string,
+    decision: 'approve' | 'reject'
+  ) => {
+    if (!token) return;
+    setAdminResetBusyId(requestId);
+    try {
+      await repo.adminResolvePasswordResetRequest(token, requestId, decision);
+      await refreshCoreData();
+      showToast(
+        decision === 'approve'
+          ? tr(
+              'Nuova password approvata! L’utente può accedere subito.',
+              'New password approved! The user can log in immediately.'
+            )
+          : tr('Richiesta di reset rifiutata.', 'Reset request rejected.')
+      );
+    } finally {
+      setAdminResetBusyId(null);
+    }
+  };
+
+  const handleAdminDirectPasswordReset = async (targetUserId: string) => {
+    if (!token) return;
+    if (directResetPw.length < 6) {
+      showToast(
+        tr(
+          'La nuova password deve avere almeno 6 caratteri.',
+          'New password must be at least 6 characters.'
+        )
+      );
+      return;
+    }
+    setAdminResetBusyId(targetUserId);
+    try {
+      await repo.adminResetUserPassword(token, targetUserId, directResetPw);
+      setDirectResetUserId(null);
+      setDirectResetPw('');
+      await refreshCoreData();
+      showToast(
+        tr(
+          'Password reimpostata con successo!',
+          'Password reset successfully!'
+        )
+      );
+    } finally {
+      setAdminResetBusyId(null);
+    }
+  };
+
   // ==================== HANDLERS REAZIONI & COMMENTI ====================
   const handleToggleReaction = async (targetUserId: string, emoji: string) => {
     if (!token || !activeGroupId || isPastSeason) return;
@@ -876,6 +998,113 @@ function AppInner() {
     [medalsTargetUserId, leaderboardRows]
   );
 
+  const overallRowsForWrapped = useMemo(() => {
+    if (!activeGroup) return [];
+    return computeLeaderboard({
+      members: activeGroup.members,
+      games,
+      scores: snapshot?.scores ?? [],
+      bonusScores: snapshot?.bonusScores ?? [],
+      daysFirstByUserId: snapshot?.daysFirstByScope?.overall ?? {},
+      activeView: 'overall',
+    });
+  }, [
+    activeGroup,
+    games,
+    snapshot?.scores,
+    snapshot?.bonusScores,
+    snapshot?.daysFirstByScope,
+  ]);
+
+  const timelineParams = useMemo(
+    () => ({
+      members: activeGroup?.members ?? [],
+      games,
+      scores: snapshot?.scores ?? [],
+      bonusScores: snapshot?.bonusScores ?? [],
+      dailySnapshots: snapshot?.dailySnapshots ?? [],
+      dailyBonusDates: snapshot?.dailyBonusDates ?? [],
+      messages: snapshot?.messages ?? [],
+      season: displayedSeasonObj,
+      activeView,
+      selectedGameIds,
+    }),
+    [
+      activeGroup?.members,
+      games,
+      snapshot?.scores,
+      snapshot?.bonusScores,
+      snapshot?.dailySnapshots,
+      snapshot?.dailyBonusDates,
+      snapshot?.messages,
+      displayedSeasonObj,
+      activeView,
+      selectedGameIds,
+    ]
+  );
+
+  const raceData = useMemo(
+    () => buildSeasonRaceSeries(timelineParams),
+    [timelineParams]
+  );
+
+  const dailyPodium = useMemo(
+    () => computeDailyPodiumSnapshot(timelineParams),
+    [timelineParams]
+  );
+
+  const achievementsByUser = useMemo(
+    () => computeIntermediateAchievements(timelineParams),
+    [timelineParams]
+  );
+
+  const medalsRadarProfile = useMemo(() => {
+    if (!medalsRow || !activeGroup) return null;
+    return computePlayerRadarProfile(
+      medalsRow.user,
+      activeGroup.members,
+      games,
+      snapshot?.scores ?? [],
+      snapshot?.bonusScores ?? []
+    );
+  }, [
+    medalsRow,
+    activeGroup,
+    games,
+    snapshot?.scores,
+    snapshot?.bonusScores,
+  ]);
+
+  const medalsPersonalRecords = useMemo(() => {
+    if (!medalsRow) return [];
+    return computePlayerPersonalRecords(medalsRow.user, timelineParams);
+  }, [medalsRow, timelineParams]);
+
+  const wrappedSummary = useMemo(
+    () =>
+      computeSeasonWrapped({
+        ...timelineParams,
+        leaderboardRows: overallRowsForWrapped,
+        daysFirstOverall: snapshot?.daysFirstByScope?.overall ?? {},
+        currentUserId: currentUser?.id,
+      }),
+    [
+      timelineParams,
+      overallRowsForWrapped,
+      snapshot?.daysFirstByScope,
+      currentUser?.id,
+    ]
+  );
+
+  const isWrappedOfficialNow = useMemo(() => {
+    if (!displayedSeasonObj) return false;
+    if (displayedSeasonObj.status === 'completed') return true;
+    if (displayedSeasonObj.scheduledEndDate) {
+      return getPuzzleDayKey() >= displayedSeasonObj.scheduledEndDate;
+    }
+    return false;
+  }, [displayedSeasonObj]);
+
   // ==================== RENDER ====================
   if (bootstrapping) {
     return (
@@ -888,7 +1117,13 @@ function AppInner() {
   }
 
   if (!currentUser || !token) {
-    return <AuthGate onLogin={handleLogin} onRegister={handleRegister} />;
+    return (
+      <AuthGate
+        onLogin={handleLogin}
+        onRegister={handleRegister}
+        onRequestPasswordReset={(u, pw) => repo.requestPasswordReset(u, pw)}
+      />
+    );
   }
 
   const isSystemAdmin = currentUser.role === 'admin';
@@ -913,6 +1148,7 @@ function AppInner() {
           onManageGroupClick={() => setManageMembersOpen(true)}
           onAddGameClick={handleAddGameClick}
           onAddUserClick={handleAddUserClick}
+          onOpenEditProfileClick={() => setEditProfileOpen(true)}
           onLogout={() => void handleLogout()}
         />
 
@@ -1072,6 +1308,213 @@ function AppInner() {
                   'User groups are isolated and invisible to the system Admin.'
                 )}
               </span>
+            </div>
+          </div>
+
+          {/* SEZIONE ADMIN: RICHIESTE RESET PASSWORD & GESTIONE PASSWORD UTENTI */}
+          <div className="rounded-2xl border border-queens-border bg-white p-6 shadow-card space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-queens-border pb-4">
+              <div className="flex items-center gap-2.5">
+                <KeyRound className="h-5 w-5 text-queens-skyDeep" />
+                <div>
+                  <h3 className="text-base font-extrabold text-queens-ink">
+                    {tr(
+                      'Recupero & Gestione Password Utenti',
+                      'User Password Recovery & Management'
+                    )}
+                  </h3>
+                  <p className="text-xs text-queens-muted">
+                    {tr(
+                      'Approva le richieste inviate da "Password dimenticata?" oppure assegna direttamente una nuova password a un utente.',
+                      'Approve requests sent from "Forgot password?" or directly set a new password for any user.'
+                    )}
+                  </p>
+                </div>
+              </div>
+              {passwordResetRequests.length > 0 && (
+                <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-900 border border-amber-300">
+                  {passwordResetRequests.length}{' '}
+                  {tr('richieste in attesa', 'pending requests')}
+                </span>
+              )}
+            </div>
+
+            {/* Richieste pendenti inviate dalla pagina di Login */}
+            {passwordResetRequests.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                  {tr(
+                    'Richieste di cambio password in attesa',
+                    'Pending password reset requests'
+                  )}
+                </h4>
+                {passwordResetRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50/80 px-3.5 py-2.5 dark:border-amber-500/45 dark:bg-amber-950/50"
+                  >
+                    <div>
+                      <p className="text-xs font-extrabold text-queens-ink">
+                        {req.userFullName}{' '}
+                        <span className="text-queens-skyDeep">
+                          (@{req.username})
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-queens-muted">
+                        {tr(
+                          'Ha impostato una nuova password cifrata in attesa di approvazione',
+                          'Submitted a new encrypted password awaiting approval'
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={adminResetBusyId === req.id}
+                        onClick={() =>
+                          void handleResolveResetRequest(req.id, 'approve')
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-queens-sageDeep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>
+                          {tr('Approva cambio password', 'Approve reset')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={adminResetBusyId === req.id}
+                        onClick={() =>
+                          void handleResolveResetRequest(req.id, 'reject')
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-queens-coral/50 bg-white px-3 py-1.5 text-xs font-bold text-queens-coralDeep transition hover:bg-queens-coralSoft disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{tr('Rifiuta', 'Reject')}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Elenco utenti registrati per reset diretto da parte dell'Admin */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-queens-muted">
+                  {tr(
+                    `Account Utenti Registrati (${adminUsers.length})`,
+                    `Registered User Accounts (${adminUsers.length})`
+                  )}
+                </h4>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-queens-muted" />
+                  <input
+                    type="text"
+                    value={adminUserSearch}
+                    onChange={(e) => setAdminUserSearch(e.target.value)}
+                    placeholder={tr(
+                      'Cerca per nome o @username...',
+                      'Search by name or @username...'
+                    )}
+                    className="w-full rounded-xl border border-queens-border bg-queens-canvas pl-8 pr-3 py-1.5 text-xs text-queens-ink outline-none focus:border-queens-skyDeep"
+                  />
+                </div>
+              </div>
+
+              {adminUsers.length === 0 ? (
+                <p className="text-xs text-queens-muted">
+                  {tr(
+                    'Nessun utente registrato al momento.',
+                    'No registered users yet.'
+                  )}
+                </p>
+              ) : (
+                <div className="max-h-72 space-y-2 overflow-y-auto ls-scroll pr-1">
+                  {adminUsers
+                    .filter((u) => {
+                      const q = adminUserSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        u.username.toLowerCase().includes(q) ||
+                        getDisplayName(u).toLowerCase().includes(q)
+                      );
+                    })
+                    .map((u) => {
+                      const isEditingPw = directResetUserId === u.id;
+                      return (
+                        <div
+                          key={u.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-queens-border bg-queens-canvas/60 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-queens-ink">
+                              {getDisplayName(u)}{' '}
+                              <span className="font-semibold text-queens-muted">
+                                (@{u.username})
+                              </span>
+                            </p>
+                          </div>
+
+                          {!isEditingPw ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDirectResetUserId(u.id);
+                                setDirectResetPw('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-queens-border bg-white px-2.5 py-1 text-xs font-semibold text-queens-ink transition hover:border-queens-sky hover:text-queens-skyDeep"
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              <span>
+                                {tr('Reimposta password', 'Reset password')}
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="password"
+                                value={directResetPw}
+                                onChange={(e) =>
+                                  setDirectResetPw(e.target.value)
+                                }
+                                placeholder={tr(
+                                  'Nuova password (min. 6)',
+                                  'New password (min. 6)'
+                                )}
+                                aria-label={tr(
+                                  `Nuova password per ${u.username}`,
+                                  `New password for ${u.username}`
+                                )}
+                                className="w-44 rounded-lg border border-queens-border bg-white px-2.5 py-1 text-xs text-queens-ink outline-none focus:border-queens-skyDeep"
+                              />
+                              <button
+                                type="button"
+                                disabled={adminResetBusyId === u.id}
+                                onClick={() =>
+                                  void handleAdminDirectPasswordReset(u.id)
+                                }
+                                className="rounded-lg bg-queens-sageDeep px-2.5 py-1 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+                              >
+                                {tr('Salva', 'Save')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDirectResetUserId(null);
+                                  setDirectResetPw('');
+                                }}
+                                className="rounded-lg border border-queens-border bg-white px-2 py-1 text-xs font-semibold text-queens-muted"
+                              >
+                                {tr('Annulla', 'Cancel')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           </div>
         </main>
@@ -1298,46 +1741,189 @@ function AppInner() {
                   </div>
                 ) : (
                   <>
-                    <LeaderCongratsBanner
-                      rows={leaderboardRows}
-                      sectionLabel={sectionLabel}
-                      seasonNumber={selectedSeason}
-                      isPastSeason={isPastSeason}
-                    />
+                    {/* Banner automatico Season Wrapped quando la stagione è conclusa o raggiunge la data di chiusura (es. 31/12/2026) */}
+                    {isWrappedOfficialNow &&
+                      wrappedSummary.totalPointsAwarded > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/50 bg-gradient-to-r from-slate-950 via-indigo-950 to-purple-950 px-4 py-3 text-white shadow-sm">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Sparkles className="h-5 w-5 shrink-0 text-amber-300" />
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-extrabold">
+                                {tr(
+                                  `Il Season ${selectedSeason} Wrapped di ${activeGroup.name} è ufficiale!`,
+                                  `${activeGroup.name}'s Season ${selectedSeason} Wrapped is live!`
+                                )}
+                              </p>
+                              <p className="text-[11px] text-slate-300">
+                                {tr(
+                                  'Scopri podio finale, Re della Costanza, Specialista della Rimonta ed Eterno Secondo.',
+                                  'Explore final podium, King of Consistency, Comeback Specialist, and Eternal Runner-Up.'
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setWrappedOpen(true)}
+                            className="rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 transition hover:bg-amber-300"
+                          >
+                            {tr('Apri Wrapped', 'Open Wrapped')}
+                          </button>
+                        </div>
+                      )}
 
-                    <Podium
-                      rows={leaderboardRows}
-                      accentColor={activeGame?.accentColor}
-                    />
+                    {/* Barra strumenti vista centrale: Classifica / Curva Stagione / Testa a Testa + Azioni Wrapped & Esporta Immagine */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div
+                        role="tablist"
+                        aria-label={tr(
+                          'Modalità visualizzazione classifica e statistiche',
+                          'Leaderboard and analytics views'
+                        )}
+                        className="inline-flex flex-wrap rounded-xl border border-queens-border bg-queens-canvas p-0.5 text-xs font-bold"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={centerMode === 'standings'}
+                          onClick={() => setCenterMode('standings')}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                            centerMode === 'standings'
+                              ? 'bg-white text-queens-skyDeep shadow-sm'
+                              : 'text-queens-muted hover:text-queens-ink'
+                          }`}
+                        >
+                          <Trophy className="h-3.5 w-3.5" />
+                          <span>{tr('Classifica', 'Standings')}</span>
+                        </button>
 
-                    {activeView === 'overall' && (
-                      <GameToggleBar
-                        games={games}
-                        selectedGameIds={selectedGameIds}
-                        onToggleGame={handleToggleGame}
-                        onSelectAll={handleSelectAllGames}
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={centerMode === 'race'}
+                          onClick={() => setCenterMode('race')}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                            centerMode === 'race'
+                              ? 'bg-white text-queens-sageDeep shadow-sm'
+                              : 'text-queens-muted hover:text-queens-ink'
+                          }`}
+                        >
+                          <TrendingUp className="h-3.5 w-3.5" />
+                          <span>{tr('Curva Stagione', 'Race Chart')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={centerMode === 'h2h'}
+                          onClick={() => setCenterMode('h2h')}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                            centerMode === 'h2h'
+                              ? 'bg-white text-queens-lavenderDeep shadow-sm'
+                              : 'text-queens-muted hover:text-queens-ink'
+                          }`}
+                        >
+                          <Swords className="h-3.5 w-3.5" />
+                          <span>{tr('Testa a Testa', 'Head-to-Head')}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setWrappedOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-queens-lavender bg-queens-lavenderSoft px-3 py-1.5 text-xs font-bold text-queens-lavenderDeep shadow-sm transition hover:bg-queens-lavender/35"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>
+                            {tr(
+                              `Season ${selectedSeason} Wrapped`,
+                              `Season ${selectedSeason} Wrapped`
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setSharePodiumOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-queens-sky bg-queens-skySoft px-3 py-1.5 text-xs font-bold text-queens-skyDeep shadow-sm transition hover:bg-queens-sky/35"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>
+                            {tr('Esporta immagine', 'Export image')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {centerMode === 'race' ? (
+                      <>
+                        {activeView === 'overall' && (
+                          <GameToggleBar
+                            games={games}
+                            selectedGameIds={selectedGameIds}
+                            onToggleGame={handleToggleGame}
+                            onSelectAll={handleSelectAllGames}
+                          />
+                        )}
+                        <SeasonRaceChart
+                          raceData={raceData}
+                          sectionLabel={sectionLabel}
+                          seasonNumber={selectedSeason}
+                        />
+                      </>
+                    ) : centerMode === 'h2h' ? (
+                      <HeadToHeadView
+                        currentUser={currentUser}
+                        timelineParams={timelineParams}
+                        daysFirstOverall={
+                          snapshot?.daysFirstByScope?.overall ?? {}
+                        }
                       />
-                    )}
+                    ) : (
+                      <>
+                        <LeaderCongratsBanner
+                          rows={leaderboardRows}
+                          sectionLabel={sectionLabel}
+                          seasonNumber={selectedSeason}
+                          isPastSeason={isPastSeason}
+                        />
 
-                    <LeaderboardList
-                      rows={leaderboardRows}
-                      activeGame={activeGame}
-                      currentUser={currentUser}
-                      groupAdminIds={activeGroup.adminIds}
-                      canEditScores={canEditActiveGroupScores}
-                      reactions={snapshot?.reactions ?? []}
-                      comments={snapshot?.comments ?? []}
-                      onAwardPlacement={handleAwardPlacement}
-                      onAwardBatchPlacements={handleAwardBatchPlacements}
-                      onManualScore={handleManualScore}
-                      onToggleReaction={handleToggleReaction}
-                      onOpenInteractions={(row) =>
-                        setInteractionTargetUserId(row.user.id)
-                      }
-                      onOpenPlayerMedals={(row) =>
-                        setMedalsTargetUserId(row.user.id)
-                      }
-                    />
+                        <Podium
+                          rows={leaderboardRows}
+                          accentColor={activeGame?.accentColor}
+                        />
+
+                        {activeView === 'overall' && (
+                          <GameToggleBar
+                            games={games}
+                            selectedGameIds={selectedGameIds}
+                            onToggleGame={handleToggleGame}
+                            onSelectAll={handleSelectAllGames}
+                          />
+                        )}
+
+                        <LeaderboardList
+                          rows={leaderboardRows}
+                          activeGame={activeGame}
+                          currentUser={currentUser}
+                          groupAdminIds={activeGroup.adminIds}
+                          canEditScores={canEditActiveGroupScores}
+                          reactions={snapshot?.reactions ?? []}
+                          comments={snapshot?.comments ?? []}
+                          onAwardPlacement={handleAwardPlacement}
+                          onAwardBatchPlacements={handleAwardBatchPlacements}
+                          onManualScore={handleManualScore}
+                          onToggleReaction={handleToggleReaction}
+                          onOpenInteractions={(row) =>
+                            setInteractionTargetUserId(row.user.id)
+                          }
+                          onOpenPlayerMedals={(row) =>
+                            setMedalsTargetUserId(row.user.id)
+                          }
+                        />
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -1475,16 +2061,47 @@ function AppInner() {
         onRespondInvitation={handleRespondGroupInvitation}
       />
 
+      <EditProfileModal
+        open={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        currentUser={currentUser}
+        onSaveProfile={handleSaveProfile}
+        onChangePassword={handleChangeOwnPassword}
+      />
+
       <PlayerMedalsModal
         open={Boolean(medalsRow)}
         onClose={() => setMedalsTargetUserId(null)}
         playerName={medalsRow?.fullName ?? ''}
         groupName={activeGroup?.name ?? ''}
+        seasonNumber={selectedSeason}
         medals={
           medalsRow
             ? snapshot?.playerMedals?.[medalsRow.user.id] ?? []
             : []
         }
+        achievements={
+          medalsRow ? achievementsByUser[medalsRow.user.id] ?? [] : []
+        }
+        personalRecords={medalsPersonalRecords}
+        radarProfile={medalsRadarProfile}
+      />
+
+      <SeasonWrappedModal
+        open={wrappedOpen}
+        onClose={() => setWrappedOpen(false)}
+        groupName={activeGroup?.name ?? 'LinkStory'}
+        wrapped={wrappedSummary}
+      />
+
+      <SharePodiumModal
+        open={sharePodiumOpen}
+        onClose={() => setSharePodiumOpen(false)}
+        groupName={activeGroup?.name ?? 'LinkStory'}
+        sectionLabel={sectionLabel}
+        seasonNumber={selectedSeason}
+        seasonRows={leaderboardRows}
+        dailyPodium={dailyPodium}
       />
 
       <ScoreInteractionsModal

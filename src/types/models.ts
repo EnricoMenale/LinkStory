@@ -72,6 +72,19 @@ export interface PlayerMedal {
   gameName?: string;
 }
 
+export interface DailyScoreSnapshotEntry {
+  gameId: string;
+  userId: string;
+  puzzleDay: string;
+  points: number;
+}
+
+export interface DailyBonusDateEntry {
+  userId: string;
+  puzzleDay: string;
+  points: number;
+}
+
 export interface ScoreReaction {
   id: string;
   groupId: string;
@@ -160,6 +173,8 @@ export interface GroupSnapshot {
   pendingGroupInvitations: GroupInvitation[];
   daysFirstByScope?: Record<string, Record<string, number>>;
   playerMedals?: Record<string, PlayerMedal[]>;
+  dailySnapshots?: DailyScoreSnapshotEntry[];
+  dailyBonusDates?: DailyBonusDateEntry[];
 }
 
 export interface LeaderboardRow {
@@ -199,6 +214,21 @@ export interface RegisterInput {
 export interface LoginInput {
   username: string;
   password: string;
+}
+
+export interface UpdateProfileInput {
+  firstName: string;
+  lastName: string;
+  username: string;
+}
+
+export interface PasswordResetRequest {
+  id: string;
+  userId: string;
+  username: string;
+  userFullName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
 }
 
 export interface CreateGroupInput {

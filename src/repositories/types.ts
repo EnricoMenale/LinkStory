@@ -9,25 +9,46 @@ import type {
   GroupInvitation,
   GroupSnapshot,
   LoginInput,
+  PasswordResetRequest,
   PodiumPlace,
   RegisterInput,
   ScoreComment,
   ScoreEntry,
   Season,
+  UpdateProfileInput,
   User,
 } from '../types/models';
 
 export interface LinkStoryRepository {
   readonly mode: 'local' | 'supabase';
 
-  // Auth
+  // Auth & Profile
   register(input: RegisterInput): Promise<AuthSession>;
   login(input: LoginInput): Promise<AuthSession>;
   logout(token: string): Promise<void>;
   getMe(token: string): Promise<User>;
+  updateProfile(token: string, input: UpdateProfileInput): Promise<User>;
+  changeOwnPassword(
+    token: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void>;
+  requestPasswordReset(username: string, newPassword: string): Promise<void>;
 
   // Users
   adminCreateUser(token: string, input: RegisterInput): Promise<User>;
+  adminListUsers(token: string): Promise<User[]>;
+  adminResetUserPassword(
+    token: string,
+    targetUserId: string,
+    newPassword: string
+  ): Promise<void>;
+  adminListPasswordResetRequests(token: string): Promise<PasswordResetRequest[]>;
+  adminResolvePasswordResetRequest(
+    token: string,
+    requestId: string,
+    decision: 'approve' | 'reject'
+  ): Promise<void>;
   lookupUserByUsername(token: string, username: string): Promise<User | null>;
   searchUsers(token: string, query: string): Promise<User[]>;
 

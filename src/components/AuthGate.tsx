@@ -24,9 +24,17 @@ import type { LoginInput, RegisterInput } from '../types/models';
 interface AuthGateProps {
   onLogin: (input: LoginInput) => Promise<void>;
   onRegister: (input: RegisterInput) => Promise<void>;
+  onRequestPasswordReset?: (
+    username: string,
+    newPassword: string
+  ) => Promise<void>;
 }
 
-export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
+export const AuthGate: React.FC<AuthGateProps> = ({
+  onLogin,
+  onRegister,
+  onRequestPasswordReset,
+}) => {
   const { tr } = usePreferences();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [firstName, setFirstName] = useState('');
@@ -36,6 +44,55 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+
+  // Modale recupero password dimenticata
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotUsername, setForgotUsername] = useState('');
+  const [forgotNewPw, setForgotNewPw] = useState('');
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotSuccess, setForgotSuccess] = useState(false);
+  const [forgotBusy, setForgotBusy] = useState(false);
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onRequestPasswordReset) return;
+    setForgotError(null);
+    const cleanU = forgotUsername.trim();
+    if (!cleanU) {
+      setForgotError(
+        tr('Inserisci il tuo username.', 'Please enter your username.')
+      );
+      return;
+    }
+    const pwCheck = validatePassword(forgotNewPw);
+    if (!pwCheck.valid) {
+      setForgotError(
+        pwCheck.error ??
+          tr(
+            'La nuova password deve contenere almeno 6 caratteri.',
+            'New password must be at least 6 characters.'
+          )
+      );
+      return;
+    }
+    setForgotBusy(true);
+    try {
+      await onRequestPasswordReset(cleanU, forgotNewPw);
+      setForgotSuccess(true);
+      setForgotNewPw('');
+    } catch (err) {
+      setForgotError(
+        err instanceof Error
+          ? err.message
+          : tr(
+              'Impossibile inviare la richiesta.',
+              'Unable to submit reset request.'
+            )
+      );
+    } finally {
+      setForgotBusy(false);
+    }
+  };
 
   const usernameCheck = username ? validateUsername(username) : null;
   const passwordCheck = password ? validatePassword(password) : null;
@@ -260,12 +317,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
             </div>
 
             <div>
-              <label
-                htmlFor="auth-password"
-                className="mb-1 block text-xs font-semibold text-queens-ink"
-              >
-                Password *
-              </label>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="auth-password"
+                  className="block text-xs font-semibold text-queens-ink"
+                >
+                  Password *
+                </label>
+                {mode === 'login' && onRequestPasswordReset && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotUsername(username.trim());
+                      setForgotNewPw('');
+                      setForgotError(null);
+                      setForgotSuccess(false);
+                      setForgotOpen(true);
+                    }}
+                    className="text-[11px] font-bold text-queens-skyDeep hover:underline"
+                  >
+                    {tr('Password dimenticata?', 'Forgot password?')}
+                  </button>
+                )}
+              </div>
               <input
                 id="auth-password"
                 type="password"
@@ -338,6 +412,112 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLogin, onRegister }) => {
           </div>
         </div>
       </div>
+
+      {/* Pop-up recupero Password Dimenticata */}
+      <Modal
+        open={forgotOpen}
+        onClose={() => setForgotOpen(false)}
+        title={tr('Password dimenticata?', 'Forgot your password?')}
+        subtitle={tr(
+          "Scegli una nuova password: la richiesta verrà approvata dall'Admin",
+          'Choose a new password: your request will be approved by the Admin'
+        )}
+      >
+        {forgotSuccess ? (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-queens-sage bg-queens-sageSoft p-4 text-xs leading-relaxed text-queens-sageDeep">
+              <p className="font-extrabold">
+                {tr(
+                  '✅ Richiesta inviata con successo!',
+                  '✅ Reset request submitted!'
+                )}
+              </p>
+              <p className="mt-1">
+                {tr(
+                  "La tua nuova password è stata cifrata e messa in attesa. Avvisa l'Admin: non appena approva la richiesta dal suo pannello (senza vedere la tua password), potrai accedere subito con la nuova password scelta.",
+                  'Your new password has been encrypted and queued. Let the Admin know: as soon as they approve it in their panel (without seeing your password), you can log in right away.'
+                )}
+              </p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-bold text-white"
+              >
+                {tr('Torna al Login', 'Back to Login')}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleForgotSubmit} className="space-y-3.5">
+            <div>
+              <label
+                htmlFor="forgot-username"
+                className="mb-1 block text-xs font-bold text-queens-ink"
+              >
+                {tr('Il tuo Username', 'Your Username')}
+              </label>
+              <input
+                id="forgot-username"
+                type="text"
+                required
+                value={forgotUsername}
+                onChange={(e) => setForgotUsername(e.target.value)}
+                placeholder={tr('Es. marco_99', 'e.g. marco_99')}
+                className="w-full rounded-xl border border-queens-border bg-queens-canvas px-3 py-2 text-xs font-semibold text-queens-ink outline-none focus:border-queens-skyDeep"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="forgot-new-password"
+                className="mb-1 block text-xs font-bold text-queens-ink"
+              >
+                {tr(
+                  'Nuova password desiderata (min. 6 caratteri)',
+                  'Desired new password (min. 6 characters)'
+                )}
+              </label>
+              <input
+                id="forgot-new-password"
+                type="password"
+                required
+                value={forgotNewPw}
+                onChange={(e) => setForgotNewPw(e.target.value)}
+                placeholder={tr('Almeno 6 caratteri', 'At least 6 characters')}
+                className="w-full rounded-xl border border-queens-border bg-queens-canvas px-3 py-2 text-xs text-queens-ink outline-none focus:border-queens-skyDeep"
+              />
+            </div>
+
+            {forgotError && (
+              <div className="flex items-start gap-2 rounded-xl border border-queens-coral/50 bg-queens-coralSoft px-3 py-2 text-xs text-queens-coralDeep">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{forgotError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="rounded-xl border border-queens-border bg-white px-4 py-2 text-xs font-semibold text-queens-ink hover:bg-queens-canvas"
+              >
+                {tr('Annulla', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={forgotBusy}
+                className="rounded-xl bg-queens-skyDeep px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+              >
+                {forgotBusy
+                  ? tr('Invio...', 'Submitting...')
+                  : tr('Invia richiesta reset', 'Submit reset request')}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Pop-up breve "Come funziona LinkStory" */}
       <Modal

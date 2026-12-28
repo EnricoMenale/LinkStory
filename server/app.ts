@@ -72,6 +72,43 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
+  app.put(
+    '/api/auth/profile',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const user = store.updateProfile(actor, {
+        firstName: String(req.body?.firstName ?? ''),
+        lastName: String(req.body?.lastName ?? ''),
+        username: String(req.body?.username ?? ''),
+      });
+      res.json({ user });
+    })
+  );
+
+  app.put(
+    '/api/auth/password',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      store.changeOwnPassword(
+        actor,
+        String(req.body?.currentPassword ?? ''),
+        String(req.body?.newPassword ?? '')
+      );
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    '/api/auth/password-reset-requests',
+    wrap((req, res) => {
+      store.requestPasswordReset(
+        String(req.body?.username ?? ''),
+        String(req.body?.newPassword ?? '')
+      );
+      res.status(201).json({ ok: true });
+    })
+  );
+
   // ==================== USERS ====================
   app.post(
     '/api/users',
@@ -84,6 +121,50 @@ export function createServerApp(store = new LocalJsonStore()) {
         password: String(req.body?.password ?? ''),
       });
       res.status(201).json({ user });
+    })
+  );
+
+  app.get(
+    '/api/admin/users',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      res.json({ users: store.adminListUsers(actor) });
+    })
+  );
+
+  app.put(
+    '/api/admin/users/:userId/password',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      store.adminResetUserPassword(
+        actor,
+        String(req.params.userId ?? ''),
+        String(req.body?.newPassword ?? '')
+      );
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    '/api/admin/password-reset-requests',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      res.json({ requests: store.adminListPasswordResetRequests(actor) });
+    })
+  );
+
+  app.post(
+    '/api/admin/password-reset-requests/:requestId',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const rawDecision = String(req.body?.decision ?? '');
+      const decision = rawDecision === 'approve' ? 'approve' : 'reject';
+      store.adminResolvePasswordResetRequest(
+        actor,
+        String(req.params.requestId ?? ''),
+        decision
+      );
+      res.json({ ok: true });
     })
   );
 

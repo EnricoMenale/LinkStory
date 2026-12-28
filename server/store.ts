@@ -14,7 +14,9 @@ import {
 } from '../src/lib/scoring';
 import {
   sanitizePlainText,
+  validatePassword,
   validatePointsPerWin,
+  validateProfileInput,
   validateRegistrationInput,
 } from '../src/lib/validation';
 import type {
@@ -30,6 +32,7 @@ import type {
   GroupInvitationStatus,
   GroupSnapshot,
   LoginInput,
+  PasswordResetRequest,
   PlayerMedal,
   PodiumPlace,
   RegisterInput,
@@ -38,6 +41,7 @@ import type {
   ScoreEntry,
   ScoreReaction,
   Season,
+  UpdateProfileInput,
   User,
 } from '../src/types/models';
 
@@ -98,11 +102,20 @@ interface StoredDailyScoreSnapshot {
   points: number;
 }
 
+interface StoredPasswordResetRequest {
+  id: string;
+  userId: string;
+  newPasswordHash: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
 export interface DatabaseSchema {
   version: number;
   seasons: Season[];
   users: StoredUser[];
   sessions: StoredSession[];
+  passwordResetRequests?: StoredPasswordResetRequest[];
   games: Game[];
   groups: StoredGroup[];
   invitations: StoredGroupInvitation[];
@@ -164,6 +177,7 @@ export class LocalJsonStore {
       ],
       users: [adminUser],
       sessions: [],
+      passwordResetRequests: [],
       games: seededGames,
       groups: [],
       invitations: [],
@@ -200,6 +214,7 @@ export class LocalJsonStore {
           ];
         }
         parsed.sessions = parsed.sessions ?? [];
+        parsed.passwordResetRequests = parsed.passwordResetRequests ?? [];
         parsed.groups = (parsed.groups ?? [])
           .filter((g) => Array.isArray(g.memberIds) && g.memberIds.length > 0)
           .map((g) => {
@@ -493,6 +508,228 @@ export class LocalJsonStore {
     this.db.users.push(newUser);
     this.persist();
     return this.toPublicUser(newUser);
+  }
+
+  public updateProfile(actor: User, input: UpdateProfileInput): User {
+    if (actor.role === 'admin') {
+      throw new AppError(
+        "L'account Admin di sistema non può modificare il proprio profilo.",
+        403
+      );
+    }
+    const check = validateProfileInput(input);
+    if (!check.valid) {
+      throw new AppError(check.error ?? 'Dati profilo non validi.', 400);
+    }
+
+    const stored = this.db.users.find((u) => u.id === actor.id);
+    if (!stored) {
+      throw new AppError('Utente non trovato.', 404);
+    }
+
+    const cleanFirst = input.firstName.trim();
+    const cleanLast = input.lastName.trim();
+    const cleanUsername = input.username.trim();
+
+    if (cleanUsername.toLowerCase() === 'admin') {
+      throw new AppError('Questo username è riservato al sistema.', 409);
+    }
+
+    const duplicate = this.db.users.some(
+      (u) =>
+        u.id !== stored.id &&
+        u.username.toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (duplicate) {
+      throw new AppError(
+        `Lo username "${cleanUsername}" è già occupato. Scegline un altro.`,
+        409
+      );
+    }
+
+    const oldFullName = getDisplayName(stored);
+    const oldUsername = stored.username;
+
+    stored.firstName = cleanFirst;
+    stored.lastName = cleanLast;
+    stored.username = cleanUsername;
+    const newFullName = getDisplayName(stored);
+
+    // Aggiorna i riferimenti testuali cached in reazioni, commenti e log attività
+    for (const r of this.db.reactions) {
+      if (r.userId === stored.id) r.userFullName = newFullName;
+    }
+    for (const c of this.db.comments) {
+      if (c.userId === stored.id) c.userFullName = newFullName;
+    }
+    const memberGroupIds = new Set(
+      this.db.groups
+        .filter((g) => g.memberIds.includes(stored.id))
+        .map((g) => g.id)
+    );
+    for (const m of this.db.messages) {
+      if (m.userId === stored.id) {
+        m.username = cleanUsername;
+        m.userFullName = newFullName;
+      }
+      if (m.kind === 'score_notice' && memberGroupIds.has(m.groupId)) {
+        if (oldUsername !== cleanUsername && m.message.startsWith(`@${oldUsername} `)) {
+          m.message = `@${cleanUsername} ${m.message.slice(oldUsername.length + 2)}`;
+        }
+        if (oldFullName !== newFullName) {
+          m.message = m.message
+            .replace(
+              `ha modificato il punteggio di ${oldFullName} (`,
+              `ha modificato il punteggio di ${newFullName} (`
+            )
+            .replace(
+              `🌟 Bonus En Plein! ${oldFullName} è arrivato`,
+              `🌟 Bonus En Plein! ${newFullName} è arrivato`
+            );
+        }
+      }
+    }
+
+    this.persist();
+    return this.toPublicUser(stored);
+  }
+
+  public changeOwnPassword(
+    actor: User,
+    currentPassword: string,
+    newPassword: string
+  ): void {
+    const stored = this.db.users.find((u) => u.id === actor.id);
+    if (!stored) {
+      throw new AppError('Utente non trovato.', 404);
+    }
+    if (!currentPassword || !bcrypt.compareSync(currentPassword, stored.passwordHash)) {
+      throw new AppError('La password attuale non è corretta.', 401);
+    }
+    const pwCheck = validatePassword(newPassword);
+    if (!pwCheck.valid) {
+      throw new AppError(pwCheck.error ?? 'Nuova password non valida.', 400);
+    }
+    stored.passwordHash = bcrypt.hashSync(newPassword, 10);
+    this.persist();
+  }
+
+  public requestPasswordReset(username: string, newPassword: string): void {
+    const cleanUsername = username.trim();
+    if (!cleanUsername) {
+      throw new AppError('Inserisci il tuo username.', 400);
+    }
+    const pwCheck = validatePassword(newPassword);
+    if (!pwCheck.valid) {
+      throw new AppError(pwCheck.error ?? 'Nuova password non valida.', 400);
+    }
+    const stored = this.db.users.find(
+      (u) =>
+        u.role !== 'admin' &&
+        u.username.toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (!stored) {
+      throw new AppError('Nessun utente trovato con questo username.', 404);
+    }
+
+    this.db.passwordResetRequests = (
+      this.db.passwordResetRequests ?? []
+    ).filter((r) => !(r.userId === stored.id && r.status === 'pending'));
+
+    this.db.passwordResetRequests.push({
+      id: crypto.randomUUID(),
+      userId: stored.id,
+      newPasswordHash: bcrypt.hashSync(newPassword, 10),
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    this.persist();
+  }
+
+  public adminListUsers(actor: User): User[] {
+    this.requireSystemAdmin(actor);
+    return this.db.users
+      .filter((u) => u.role !== 'admin')
+      .map((u) => this.toPublicUser(u))
+      .sort((a, b) =>
+        getDisplayName(a).localeCompare(getDisplayName(b), 'it', {
+          sensitivity: 'base',
+        })
+      );
+  }
+
+  public adminResetUserPassword(
+    actor: User,
+    targetUserId: string,
+    newPassword: string
+  ): void {
+    this.requireSystemAdmin(actor);
+    const pwCheck = validatePassword(newPassword);
+    if (!pwCheck.valid) {
+      throw new AppError(pwCheck.error ?? 'Nuova password non valida.', 400);
+    }
+    const target = this.db.users.find(
+      (u) => u.id === targetUserId && u.role !== 'admin'
+    );
+    if (!target) {
+      throw new AppError('Utente non trovato.', 404);
+    }
+    target.passwordHash = bcrypt.hashSync(newPassword, 10);
+    this.db.sessions = this.db.sessions.filter((s) => s.userId !== target.id);
+    this.db.passwordResetRequests = (
+      this.db.passwordResetRequests ?? []
+    ).filter((r) => !(r.userId === target.id && r.status === 'pending'));
+    this.persist();
+  }
+
+  public adminListPasswordResetRequests(actor: User): PasswordResetRequest[] {
+    this.requireSystemAdmin(actor);
+    const list: PasswordResetRequest[] = [];
+    for (const r of this.db.passwordResetRequests ?? []) {
+      if (r.status !== 'pending') continue;
+      const u = this.db.users.find((usr) => usr.id === r.userId);
+      if (!u || u.role === 'admin') continue;
+      list.push({
+        id: r.id,
+        userId: u.id,
+        username: u.username,
+        userFullName: getDisplayName(u),
+        status: r.status,
+        createdAt: r.createdAt,
+      });
+    }
+    return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  public adminResolvePasswordResetRequest(
+    actor: User,
+    requestId: string,
+    decision: 'approve' | 'reject'
+  ): void {
+    this.requireSystemAdmin(actor);
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new AppError('Decisione non valida.', 400);
+    }
+    const req = (this.db.passwordResetRequests ?? []).find(
+      (r) => r.id === requestId && r.status === 'pending'
+    );
+    if (!req) {
+      throw new AppError('Richiesta non trovata o già gestita.', 404);
+    }
+    if (decision === 'approve') {
+      const target = this.db.users.find(
+        (u) => u.id === req.userId && u.role !== 'admin'
+      );
+      if (!target) {
+        throw new AppError('Utente non trovato.', 404);
+      }
+      target.passwordHash = req.newPasswordHash;
+      this.db.sessions = this.db.sessions.filter((s) => s.userId !== target.id);
+      req.status = 'approved';
+    } else {
+      req.status = 'rejected';
+    }
+    this.persist();
   }
 
   public lookupUserByUsername(actor: User, username: string): User | null {
@@ -1074,6 +1311,25 @@ export class LocalJsonStore {
       pendingGroupInvitations,
       daysFirstByScope: this.computeDaysFirstByScope(group, targetSeason),
       playerMedals: this.computePlayerMedalsForGroup(group),
+      dailySnapshots: this.db.dailyScoreSnapshots
+        .filter(
+          (s) => s.groupId === groupId && s.seasonNumber === targetSeason
+        )
+        .map((s) => ({
+          gameId: s.gameId,
+          userId: s.userId,
+          puzzleDay: s.puzzleDay,
+          points: s.points,
+        })),
+      dailyBonusDates: this.db.dailySweepBonuses
+        .filter(
+          (b) => b.groupId === groupId && b.seasonNumber === targetSeason
+        )
+        .map((b) => ({
+          userId: b.userId,
+          puzzleDay: b.dayKey,
+          points: b.points,
+        })),
     };
   }
 
