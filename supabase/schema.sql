@@ -1849,6 +1849,49 @@ BEGIN
     FROM overall_ranked
     WHERE place IN (1, 2, 3)
   ),
+  days_first_per_season AS (
+    SELECT
+      cs.season_number,
+      COALESCE(
+        public._ls_compute_days_first_by_scope(p_group_id, cs.season_number)->'overall',
+        '{}'::jsonb
+      ) AS overall_map
+    FROM completed_seasons cs
+  ),
+  days_first_totals AS (
+    SELECT
+      dfs.season_number,
+      p.user_id,
+      COALESCE((dfs.overall_map->>(p.user_id::text))::integer, 0) AS days_cnt
+    FROM days_first_per_season dfs
+    CROSS JOIN playable p
+  ),
+  days_first_ranked AS (
+    SELECT
+      season_number,
+      user_id,
+      days_cnt,
+      DENSE_RANK() OVER (PARTITION BY season_number ORDER BY days_cnt DESC)::integer AS rk
+    FROM days_first_totals
+    WHERE days_cnt > 0
+  ),
+  most_days_medals AS (
+    SELECT
+      user_id,
+      1 AS sort_kind,
+      1 AS sort_place,
+      season_number AS sort_season,
+      0 AS sort_game,
+      jsonb_build_object(
+        'kind', 'most_days_first',
+        'place', 1,
+        'seasonNumber', season_number,
+        'points', days_cnt,
+        'daysFirst', days_cnt
+      ) AS medal_json
+    FROM days_first_ranked
+    WHERE rk = 1
+  ),
   game_totals AS (
     SELECT
       cs.season_number,
@@ -1882,7 +1925,7 @@ BEGIN
   game_medals AS (
     SELECT
       user_id,
-      1 AS sort_kind,
+      2 AS sort_kind,
       1 AS sort_place,
       season_number AS sort_season,
       sort_order AS sort_game,
@@ -1900,6 +1943,8 @@ BEGIN
   ),
   all_medals AS (
     SELECT * FROM overall_medals
+    UNION ALL
+    SELECT * FROM most_days_medals
     UNION ALL
     SELECT * FROM game_medals
   ),

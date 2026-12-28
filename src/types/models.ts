@@ -62,10 +62,11 @@ export interface BonusScoreEntry {
 }
 
 export interface PlayerMedal {
-  kind: 'overall' | 'game';
+  kind: 'overall' | 'most_days_first' | 'game';
   place: 1 | 2 | 3;
   seasonNumber: number;
   points: number;
+  daysFirst?: number;
   gameId?: string;
   gameSlug?: string;
   gameName?: string;

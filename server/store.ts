@@ -1145,6 +1145,28 @@ export class LocalJsonStore {
         }
       }
 
+      // 1b) Premio speciale "Più giorni al 1° posto" nella Classifica Generale della stagione
+      const daysByScope = this.computeDaysFirstByScope(group, sNum);
+      const overallDays = daysByScope.overall ?? {};
+      let maxDaysFirst = 0;
+      for (const uid of playableUserIds) {
+        const d = overallDays[uid] ?? 0;
+        if (d > maxDaysFirst) maxDaysFirst = d;
+      }
+      if (maxDaysFirst > 0) {
+        for (const uid of playableUserIds) {
+          if ((overallDays[uid] ?? 0) === maxDaysFirst) {
+            result[uid].push({
+              kind: 'most_days_first',
+              place: 1,
+              seasonNumber: sNum,
+              points: maxDaysFirst,
+              daysFirst: maxDaysFirst,
+            });
+          }
+        }
+      }
+
       // 2) Vincitori (1° posto con punti > 0) delle classifiche dei singoli giochi
       for (const game of sortedGames) {
         let maxGamePts = 0;
@@ -1177,10 +1199,12 @@ export class LocalJsonStore {
       }
     }
 
-    // Ordina i premi di ciascun giocatore: prima Classifica Generale (1° -> 2° -> 3°, poi stagione), poi singoli giochi
+    // Ordina i premi di ciascun giocatore: prima Classifica Generale (1° -> 2° -> 3°), poi Più giorni da 1°, poi singoli giochi
+    const kindRank = (k: PlayerMedal['kind']): number =>
+      k === 'overall' ? 0 : k === 'most_days_first' ? 1 : 2;
     for (const uid of playableUserIds) {
       result[uid].sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === 'overall' ? -1 : 1;
+        if (a.kind !== b.kind) return kindRank(a.kind) - kindRank(b.kind);
         if (a.place !== b.place) return a.place - b.place;
         return a.seasonNumber - b.seasonNumber;
       });

@@ -1115,11 +1115,13 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       ).toBeInTheDocument();
     });
 
-    // Marco: 1° Classifica Generale (overall-gold.png) + 1° in Queens (game-queens.png)
+    // Marco: 1° Classifica Generale (overall-gold.png) + Più giorni da 1° (most-days-first.png) + 1° in Queens (game-queens.png)
     fireEvent.click(
       screen.getByRole('button', { name: /Premi e medagliere di Marco Rossi/i })
     );
     expect(screen.getByText('1° Classifica Generale')).toBeInTheDocument();
+    expect(screen.getByText('Più giorni da 1°')).toBeInTheDocument();
+    expect(screen.getByText('1 giorno da 1°')).toBeInTheDocument();
     expect(screen.getByText('1° in Queens')).toBeInTheDocument();
     expect(
       screen
@@ -1128,16 +1130,22 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     ).toBe('/assets/medals/overall-gold.png');
     expect(
       screen
+        .getByAltText('Premio più giorni da 1°')
+        .getAttribute('src')
+    ).toBe('/assets/medals/most-days-first.png');
+    expect(
+      screen
         .getByAltText('Medaglia 1° posto Queens')
         .getAttribute('src')
     ).toBe('/assets/medals/game-queens.png');
     fireEvent.click(screen.getByRole('button', { name: /^Chiudi$/i }));
 
-    // Elena: 2° Classifica Generale (overall-silver.png) + 1° in SumBreak (game-sumbreak.png)
+    // Elena: 2° Classifica Generale (overall-silver.png) + 1° in SumBreak (game-sumbreak.png), senza premio più giorni da 1°
     fireEvent.click(
       screen.getByRole('button', { name: /Premi e medagliere di Elena Neri/i })
     );
     expect(screen.getByText('2° Classifica Generale')).toBeInTheDocument();
+    expect(screen.queryByText('Più giorni da 1°')).not.toBeInTheDocument();
     expect(screen.getByText('1° in SumBreak')).toBeInTheDocument();
     expect(
       screen
