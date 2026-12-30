@@ -9,8 +9,10 @@ import {
 } from '../src/lib/constants';
 import {
   DAILY_SWEEP_BONUS_POINTS,
+  formatDurationSeconds,
   getPointsForPlace,
   resolveDailyPlacementsWithTies,
+  resolveDailyTimesWithTies,
 } from '../src/lib/scoring';
 import {
   sanitizePlainText,
@@ -26,7 +28,9 @@ import type {
   CreateGameInput,
   CreateGroupInput,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
+  GameTimeEntry,
   Group,
   GroupInvitation,
   GroupInvitationStatus,
@@ -123,6 +127,7 @@ export interface DatabaseSchema {
   dailyFirstPlaces: StoredDailyFirstPlace[];
   dailySweepBonuses: StoredDailySweepBonus[];
   dailyScoreSnapshots: StoredDailyScoreSnapshot[];
+  timeEntries?: GameTimeEntry[];
   reactions: ScoreReaction[];
   comments: ScoreComment[];
   messages: ChatMessage[];
@@ -237,6 +242,7 @@ export class LocalJsonStore {
         parsed.dailyFirstPlaces = parsed.dailyFirstPlaces ?? [];
         parsed.dailySweepBonuses = parsed.dailySweepBonuses ?? [];
         parsed.dailyScoreSnapshots = parsed.dailyScoreSnapshots ?? [];
+        parsed.timeEntries = parsed.timeEntries ?? [];
         if (parsed.dailyScoreSnapshots.length === 0 && parsed.scores.length > 0) {
           for (const s of parsed.scores) {
             if (s.points > 0) {
@@ -1174,6 +1180,9 @@ export class LocalJsonStore {
     this.db.dailySweepBonuses = this.db.dailySweepBonuses.filter(
       (b) => !(b.groupId === groupId && b.userId === targetUserId)
     );
+    this.db.timeEntries = (this.db.timeEntries ?? []).filter(
+      (t) => !(t.groupId === groupId && t.userId === targetUserId)
+    );
     this.db.scoreGrants = this.db.scoreGrants.filter(
       (g) => !(g.groupId === groupId && g.userId === targetUserId)
     );
@@ -1209,6 +1218,9 @@ export class LocalJsonStore {
       );
       this.db.dailySweepBonuses = this.db.dailySweepBonuses.filter(
         (b) => b.groupId !== groupId
+      );
+      this.db.timeEntries = (this.db.timeEntries ?? []).filter(
+        (t) => t.groupId !== groupId
       );
       this.db.reactions = this.db.reactions.filter((r) => r.groupId !== groupId);
       this.db.comments = this.db.comments.filter((c) => c.groupId !== groupId);
@@ -1330,6 +1342,12 @@ export class LocalJsonStore {
           puzzleDay: b.dayKey,
           points: b.points,
         })),
+      timeEntries: (this.db.timeEntries ?? [])
+        .filter(
+          (t) => t.groupId === groupId && t.seasonNumber === targetSeason
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .map((t) => ({ ...t })),
     };
   }
 
@@ -2095,6 +2113,146 @@ export class LocalJsonStore {
       if (updated) {
         updatedEntries.push(updated);
       }
+    }
+
+    this.persist();
+    return updatedEntries;
+  }
+
+  /**
+   * Dalla Stagione 2 in poi: registra i tempi giornalieri (in secondi) di tutti i partecipanti
+   * e calcola automaticamente posizioni (parimerito denso) e punteggi (+6/+4/+2 o +3/+2/+1).
+   */
+  public awardBatchTimes(
+    actor: User,
+    groupId: string,
+    gameId: string,
+    entries: DailyTimeEntryInput[]
+  ): ScoreEntry[] {
+    const group = this.requireGroupScoreEditor(actor, groupId);
+    const currentSeasonNumber = this.getCurrentSeason().number;
+    if (currentSeasonNumber < 2) {
+      throw new AppError(
+        'L’assegnazione tramite tempi è attiva dalla Stagione 2 in poi.',
+        400
+      );
+    }
+
+    const game = this.db.games.find((g) => g.id === gameId);
+    if (!game) {
+      throw new AppError('Gioco non trovato.', 404);
+    }
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new AppError('Inserisci almeno un tempo valido.', 400);
+    }
+
+    const targetMap = new Map<string, User>();
+    for (const item of entries) {
+      if (
+        !Number.isInteger(item.timeSeconds) ||
+        item.timeSeconds < 1 ||
+        item.timeSeconds > 35999
+      ) {
+        throw new AppError(
+          'Ogni tempo deve essere un valore valido in minuti e secondi (almeno 0:01).',
+          400
+        );
+      }
+      const targetUser = this.db.users.find((u) => u.id === item.userId);
+      if (
+        !targetUser ||
+        targetUser.role === 'admin' ||
+        !group.memberIds.includes(item.userId)
+      ) {
+        throw new AppError(
+          'Uno dei giocatori selezionati non fa parte del gruppo.',
+          404
+        );
+      }
+      targetMap.set(targetUser.id, targetUser);
+    }
+
+    const resolved = resolveDailyTimesWithTies(entries, game.pointsPerWin);
+    const now = new Date().toISOString();
+    const puzzleDay = this.getDayKey(now);
+    const updatedEntries: ScoreEntry[] = [];
+
+    if (!Array.isArray(this.db.timeEntries)) {
+      this.db.timeEntries = [];
+    }
+
+    const summaryParts: string[] = [];
+
+    for (const award of resolved) {
+      const targetUser = targetMap.get(award.userId);
+      if (!targetUser) continue;
+
+      // Salva/aggiorna il record del tempo giornaliero
+      const existingIdx = this.db.timeEntries.findIndex(
+        (t) =>
+          t.groupId === groupId &&
+          t.seasonNumber === currentSeasonNumber &&
+          t.gameId === game.id &&
+          t.userId === targetUser.id &&
+          t.puzzleDay === puzzleDay
+      );
+      const timeRecord: GameTimeEntry = {
+        id:
+          existingIdx >= 0
+            ? this.db.timeEntries[existingIdx].id
+            : crypto.randomUUID(),
+        groupId,
+        seasonNumber: currentSeasonNumber,
+        gameId: game.id,
+        userId: targetUser.id,
+        puzzleDay,
+        timeSeconds: award.timeSeconds,
+        effectiveRank: award.effectiveRank,
+        pointsAwarded: award.pointsAwarded,
+        createdAt: now,
+      };
+      if (existingIdx >= 0) {
+        this.db.timeEntries[existingIdx] = timeRecord;
+      } else {
+        this.db.timeEntries.push(timeRecord);
+      }
+
+      summaryParts.push(
+        `${getDisplayName(targetUser)} ${formatDurationSeconds(
+          award.timeSeconds
+        )} (${award.effectiveRank}°${
+          award.pointsAwarded > 0 ? ` · +${award.pointsAwarded} pt` : ''
+        })`
+      );
+
+      if (award.pointsAwarded > 0) {
+        const updated = this.applyPlacementToUser(
+          actor,
+          groupId,
+          game,
+          targetUser,
+          award.effectiveRank,
+          now
+        );
+        if (updated) {
+          updatedEntries.push(updated);
+        }
+      }
+    }
+
+    if (summaryParts.length > 0) {
+      this.db.messages.push({
+        id: crypto.randomUUID(),
+        groupId,
+        userId: actor.id,
+        username: actor.username,
+        userFullName: getDisplayName(actor),
+        message: `⏱️ @${actor.username} ha registrato i tempi di ${
+          game.name
+        }: ${summaryParts.join(', ')}`,
+        createdAt: now,
+        kind: 'score_notice',
+      });
     }
 
     this.persist();

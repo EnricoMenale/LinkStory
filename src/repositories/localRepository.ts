@@ -4,6 +4,7 @@ import type {
   CreateGameInput,
   CreateGroupInput,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
   Group,
   GroupInvitation,
@@ -422,6 +423,23 @@ export class LocalApiRepository implements LinkStoryRepository {
         method: 'POST',
         token,
         body: { gameId, placements },
+      }
+    );
+    return res.scores;
+  }
+
+  async awardBatchTimes(
+    token: string,
+    groupId: string,
+    gameId: string,
+    entries: DailyTimeEntryInput[]
+  ): Promise<ScoreEntry[]> {
+    const res = await apiRequest<{ scores: ScoreEntry[] }>(
+      `/api/groups/${encodeURIComponent(groupId)}/scores/times`,
+      {
+        method: 'POST',
+        token,
+        body: { gameId, entries },
       }
     );
     return res.scores;

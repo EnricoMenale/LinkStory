@@ -1,16 +1,32 @@
-import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Crown, Info, ListOrdered, MessageCircle, Pencil, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Crown,
+  Info,
+  ListOrdered,
+  MessageCircle,
+  Pencil,
+  Timer,
+  X,
+} from 'lucide-react';
 import { REACTION_EMOJIS } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
 import {
+  formatDurationSeconds,
   formatPodiumSummary,
   formatPointsLabel,
   getPointsForPlace,
+  parseMinutesSecondsToTotal,
   resolveDailyPlacementsWithTies,
+  resolveDailyTimesWithTies,
 } from '../lib/scoring';
 import type {
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
+  GameTimeEntry,
   LeaderboardRow,
   PodiumPlace,
   ScoreComment,
@@ -23,11 +39,15 @@ interface LeaderboardListProps {
   activeGame: Game | null; // null = Classifica Generale
   currentUser: User;
   groupAdminIds?: string[];
+  seasonNumber?: number;
+  isPastSeason?: boolean;
   canEditScores: boolean;
   reactions: ScoreReaction[];
   comments: ScoreComment[];
+  timeEntries?: GameTimeEntry[];
   onAwardPlacement: (targetUserId: string, place: PodiumPlace) => Promise<void>;
   onAwardBatchPlacements: (placements: DailyPlacementInput[]) => Promise<void>;
+  onAwardBatchTimes?: (entries: DailyTimeEntryInput[]) => Promise<void>;
   onManualScore: (targetUserId: string, points: number) => Promise<void>;
   onToggleReaction: (targetUserId: string, emoji: string) => Promise<void>;
   onOpenInteractions: (row: LeaderboardRow) => void;
@@ -39,11 +59,15 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   activeGame,
   currentUser,
   groupAdminIds,
+  seasonNumber = 1,
+  isPastSeason = false,
   canEditScores,
   reactions,
   comments,
+  timeEntries = [],
   onAwardPlacement,
   onAwardBatchPlacements,
+  onAwardBatchTimes,
   onManualScore,
   onToggleReaction,
   onOpenInteractions,
@@ -56,7 +80,25 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
 
   const [batchOpen, setBatchOpen] = useState(false);
   const [draftPlaces, setDraftPlaces] = useState<Record<string, PodiumPlace | null>>({});
+  const [draftTimes, setDraftTimes] = useState<
+    Record<string, { minutes: string; seconds: string }>
+  >({});
+  const [timeValidationError, setTimeValidationError] = useState<string | null>(
+    null
+  );
   const [batchBusy, setBatchBusy] = useState(false);
+
+  // Niente è modificabile o visibile per assegnare punteggi nelle stagioni precedenti!
+  const effectiveCanEdit = Boolean(canEditScores && !isPastSeason);
+  const isTimeBasedSeason = seasonNumber >= 2;
+
+  useEffect(() => {
+    setBatchOpen(false);
+    setEditingUserId(null);
+    setDraftPlaces({});
+    setDraftTimes({});
+    setTimeValidationError(null);
+  }, [seasonNumber, isPastSeason, activeGame?.id]);
 
   const contextGameId = activeGame ? activeGame.id : 'overall';
   const barColor = activeGame ? activeGame.accentColor : '#9CBCF8';
@@ -64,6 +106,25 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   const firstPts = activeGame ? getPointsForPlace(1, activeGame.pointsPerWin) : 0;
   const secondPts = activeGame ? getPointsForPlace(2, activeGame.pointsPerWin) : 0;
   const thirdPts = activeGame ? getPointsForPlace(3, activeGame.pointsPerWin) : 0;
+
+  // Statistiche tempi per riga nel gioco attivo (best & avg)
+  const playerTimeSummaryByUser = useMemo(() => {
+    const map = new Map<string, { best: number; avg: number; count: number }>();
+    if (!activeGame || timeEntries.length === 0) return map;
+    const grouped = new Map<string, number[]>();
+    for (const t of timeEntries) {
+      if (t.gameId !== activeGame.id || t.timeSeconds <= 0) continue;
+      const arr = grouped.get(t.userId) ?? [];
+      arr.push(t.timeSeconds);
+      grouped.set(t.userId, arr);
+    }
+    for (const [uid, arr] of grouped.entries()) {
+      const best = Math.min(...arr);
+      const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+      map.set(uid, { best, avg, count: arr.length });
+    }
+    return map;
+  }, [activeGame, timeEntries]);
 
   const resolvedPreview = useMemo(() => {
     if (!activeGame) return new Map<string, { effectiveRank: number; pointsAwarded: number }>();
@@ -83,6 +144,37 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
     }
     return map;
   }, [draftPlaces, activeGame]);
+
+  const { resolvedTimePreview, invalidTimeUserIds } = useMemo(() => {
+    const map = new Map<
+      string,
+      { timeSeconds: number; effectiveRank: number; pointsAwarded: number }
+    >();
+    const invalid = new Set<string>();
+    if (!activeGame) return { resolvedTimePreview: map, invalidTimeUserIds: invalid };
+
+    const inputs: DailyTimeEntryInput[] = [];
+    for (const [userId, raw] of Object.entries(draftTimes)) {
+      const mTrim = raw.minutes.trim();
+      const sTrim = raw.seconds.trim();
+      if (mTrim === '' && sTrim === '') continue;
+      const total = parseMinutesSecondsToTotal(raw.minutes, raw.seconds);
+      if (total === null) {
+        invalid.add(userId);
+      } else {
+        inputs.push({ userId, timeSeconds: total });
+      }
+    }
+    const resolved = resolveDailyTimesWithTies(inputs, activeGame.pointsPerWin);
+    for (const r of resolved) {
+      map.set(r.userId, {
+        timeSeconds: r.timeSeconds,
+        effectiveRank: r.effectiveRank,
+        pointsAwarded: r.pointsAwarded,
+      });
+    }
+    return { resolvedTimePreview: map, invalidTimeUserIds: invalid };
+  }, [draftTimes, activeGame]);
 
   const handleSinglePlacement = async (userId: string, place: PodiumPlace) => {
     const key = `${userId}-place-${place}`;
@@ -113,6 +205,58 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
     }
   };
 
+  const handleConfirmBatchTimes = async () => {
+    if (!onAwardBatchTimes) return;
+    if (invalidTimeUserIds.size > 0) {
+      setTimeValidationError(
+        tr(
+          'Controlla i tempi evidenziati: inserisci minuti (0-599) e secondi (0-59) con tempo maggiore di 0:00.',
+          'Check highlighted times: enter minutes (0-599) and seconds (0-59) greater than 0:00.'
+        )
+      );
+      return;
+    }
+
+    const entries: DailyTimeEntryInput[] = [];
+    for (const [userId, preview] of resolvedTimePreview.entries()) {
+      entries.push({ userId, timeSeconds: preview.timeSeconds });
+    }
+    if (entries.length === 0) return;
+
+    setTimeValidationError(null);
+    setBatchBusy(true);
+    try {
+      await onAwardBatchTimes(entries);
+      setDraftTimes({});
+      setBatchOpen(false);
+    } catch (err) {
+      setTimeValidationError(
+        err instanceof Error
+          ? err.message
+          : tr('Errore nel salvataggio dei tempi.', 'Error saving times.')
+      );
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const updateDraftTimeField = (
+    userId: string,
+    field: 'minutes' | 'seconds',
+    rawVal: string
+  ) => {
+    const cleaned = rawVal.replace(/[^\d]/g, '').slice(0, field === 'seconds' ? 2 : 3);
+    setTimeValidationError(null);
+    setDraftTimes((prev) => ({
+      ...prev,
+      [userId]: {
+        minutes: prev[userId]?.minutes ?? '',
+        seconds: prev[userId]?.seconds ?? '',
+        [field]: cleaned,
+      },
+    }));
+  };
+
   const startManualEdit = (row: LeaderboardRow) => {
     setEditingUserId(row.user.id);
     setManualValue(String(row.points));
@@ -139,8 +283,195 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
       aria-label={tr('Classifica dettagliata', 'Detailed leaderboard')}
       className="space-y-3"
     >
-      {/* Pannello rapido Classifica di Giornata con gestione automatica Parimerito */}
-      {canEditScores && activeGame && (
+      {/* Pannello rapido assegnazione punteggi:
+          - Stagione 1: Podio 1°/2°/3° con gestione parimerito
+          - Stagione 2+: Inserimento Tempi (minuti e secondi) con calcolo automatico punti
+          - Stagioni passate: nascosto completamente anche agli admin! */}
+      {effectiveCanEdit && activeGame && (
+        isTimeBasedSeason ? (
+          <div className="rounded-2xl border border-queens-sky/70 bg-queens-skySoft/45 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Timer className="h-4 w-4 text-queens-skyDeep" />
+                <div>
+                  <p className="text-xs font-bold text-queens-ink">
+                    {tr(
+                      'Assegna Punteggi tramite Tempi (minuti e secondi)',
+                      'Assign Scores via Completion Times (minutes & seconds)'
+                    )}
+                  </p>
+                  <p className="text-[11px] text-queens-muted">
+                    {tr(
+                      `Inserisci il tempo di chi ha giocato (lascia vuoto chi non ha giocato). Tempi più bassi = migliore posizione (+${firstPts}/+${secondPts}/+${thirdPts} pt, parimerito automatico).`,
+                      `Enter each player's time (leave blank if they didn't play). Lower time = better rank (+${firstPts}/+${secondPts}/+${thirdPts} pt, automatic ties).`
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setBatchOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-xl border border-queens-sky bg-white px-3 py-1.5 text-xs font-bold text-queens-skyDeep transition hover:bg-queens-skySoft"
+              >
+                <span>
+                  {batchOpen
+                    ? tr('Chiudi pannello', 'Close panel')
+                    : tr('Inserisci tempi', 'Enter times')}
+                </span>
+                {batchOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            {batchOpen && (
+              <div className="mt-3 space-y-2 border-t border-queens-sky/40 pt-3">
+                {rows.map((r) => {
+                  const draft = draftTimes[r.user.id] ?? {
+                    minutes: '',
+                    seconds: '',
+                  };
+                  const preview = resolvedTimePreview.get(r.user.id);
+                  const isInvalid = invalidTimeUserIds.has(r.user.id);
+
+                  return (
+                    <div
+                      key={r.user.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 ${
+                        isInvalid
+                          ? 'border-queens-coral'
+                          : 'border-queens-border'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-queens-ink">
+                          {r.fullName}
+                        </span>
+                        {preview && (
+                          <span className="ml-2 inline-flex items-center rounded-full bg-queens-sageSoft border border-queens-sage px-2 py-0.5 text-[10px] font-bold text-queens-sageDeep">
+                            {preview.effectiveRank <= 3
+                              ? tr(
+                                  `${formatDurationSeconds(
+                                    preview.timeSeconds
+                                  )} · ${preview.effectiveRank}° → +${
+                                    preview.pointsAwarded
+                                  } pt`,
+                                  `${formatDurationSeconds(
+                                    preview.timeSeconds
+                                  )} · #${preview.effectiveRank} → +${
+                                    preview.pointsAwarded
+                                  } pt`
+                                )
+                              : tr(
+                                  `${formatDurationSeconds(
+                                    preview.timeSeconds
+                                  )} · ${preview.effectiveRank}° → 0 pt`,
+                                  `${formatDurationSeconds(
+                                    preview.timeSeconds
+                                  )} · #${preview.effectiveRank} → 0 pt`
+                                )}
+                          </span>
+                        )}
+                        {isInvalid && (
+                          <span className="ml-2 text-[10px] font-bold text-queens-coralDeep">
+                            {tr('Tempo non valido', 'Invalid time')}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-queens-muted">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="0"
+                            value={draft.minutes}
+                            onChange={(e) =>
+                              updateDraftTimeField(
+                                r.user.id,
+                                'minutes',
+                                e.target.value
+                              )
+                            }
+                            aria-label={tr(
+                              `Minuti di ${r.fullName}`,
+                              `Minutes for ${r.fullName}`
+                            )}
+                            className="w-14 rounded-lg border border-queens-border bg-queens-canvas px-2 py-1 text-center text-xs font-bold text-queens-ink outline-none focus:border-queens-sky"
+                          />
+                          <span>min</span>
+                        </label>
+                        <span className="text-xs font-extrabold text-queens-muted">
+                          :
+                        </span>
+                        <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-queens-muted">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="00"
+                            value={draft.seconds}
+                            onChange={(e) =>
+                              updateDraftTimeField(
+                                r.user.id,
+                                'seconds',
+                                e.target.value
+                              )
+                            }
+                            aria-label={tr(
+                              `Secondi di ${r.fullName}`,
+                              `Seconds for ${r.fullName}`
+                            )}
+                            className="w-14 rounded-lg border border-queens-border bg-queens-canvas px-2 py-1 text-center text-xs font-bold text-queens-ink outline-none focus:border-queens-sky"
+                          />
+                          <span>sec</span>
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {timeValidationError && (
+                  <p className="rounded-xl border border-queens-coral/60 bg-queens-coralSoft/50 px-3 py-2 text-xs font-semibold text-queens-coralDeep">
+                    {timeValidationError}
+                  </p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftTimes({});
+                      setTimeValidationError(null);
+                    }}
+                    className="rounded-xl border border-queens-border bg-white px-3 py-1.5 text-xs font-semibold text-queens-muted hover:bg-queens-canvas"
+                  >
+                    {tr('Azzera tempi', 'Clear times')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      batchBusy ||
+                      resolvedTimePreview.size === 0 ||
+                      invalidTimeUserIds.size > 0
+                    }
+                    onClick={() => void handleConfirmBatchTimes()}
+                    className="rounded-xl bg-queens-sageDeep px-4 py-1.5 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {batchBusy
+                      ? tr('Salvataggio...', 'Saving...')
+                      : tr(
+                          'Calcola e assegna punteggi',
+                          'Calculate & assign scores'
+                        )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="rounded-2xl border border-queens-sky/70 bg-queens-skySoft/45 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -279,6 +610,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
             </div>
           )}
         </div>
+        )
       )}
 
       {rows.map((row) => {
@@ -358,6 +690,16 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                   {activeGame && (
                     <p className="text-[11px] text-queens-muted">
                       {formatPodiumSummary(row.wins, row.seconds, row.thirds)}
+                      {(() => {
+                        const ts = playerTimeSummaryByUser.get(row.user.id);
+                        if (!ts) return null;
+                        return (
+                          <span className="ml-2 font-semibold text-queens-skyDeep">
+                            · ⏱ {tr('PB', 'PB')} {formatDurationSeconds(ts.best)} ·{' '}
+                            {tr('Media', 'Avg')} {formatDurationSeconds(ts.avg)}
+                          </span>
+                        );
+                      })()}
                     </p>
                   )}
                 </div>
@@ -402,50 +744,56 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
               />
             </div>
 
-            {/* Bottoni rapidi Primo / Secondo / Terzo posto per Amministratore del gruppo */}
-            {canEditScores && activeGame && (
+            {/* Bottoni rapidi per Amministratore del gruppo (nascosti nelle stagioni passate!):
+                - Stagione 1: Primo / Secondo / Terzo posto + Modifica manuale
+                - Stagione 2+: i punteggi si assegnano tramite i tempi sopra; resta solo Modifica manuale per correzioni */}
+            {effectiveCanEdit && activeGame && (
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-queens-border/70 pt-2.5">
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleSinglePlacement(row.user.id, 1)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
-                >
-                  <span>
-                    {tr(
-                      `🥇 Primo posto (+${firstPts} pt)`,
-                      `🥇 1st place (+${firstPts} pt)`
-                    )}
-                  </span>
-                </button>
+                {!isTimeBasedSeason && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleSinglePlacement(row.user.id, 1)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <span>
+                        {tr(
+                          `🥇 Primo posto (+${firstPts} pt)`,
+                          `🥇 1st place (+${firstPts} pt)`
+                        )}
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleSinglePlacement(row.user.id, 2)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-200 disabled:opacity-50"
-                >
-                  <span>
-                    {tr(
-                      `🥈 Secondo posto (+${secondPts} pt)`,
-                      `🥈 2nd place (+${secondPts} pt)`
-                    )}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleSinglePlacement(row.user.id, 2)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 transition hover:bg-slate-200 disabled:opacity-50"
+                    >
+                      <span>
+                        {tr(
+                          `🥈 Secondo posto (+${secondPts} pt)`,
+                          `🥈 2nd place (+${secondPts} pt)`
+                        )}
+                      </span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleSinglePlacement(row.user.id, 3)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 transition hover:bg-orange-100 disabled:opacity-50"
-                >
-                  <span>
-                    {tr(
-                      `🥉 Terzo posto (+${thirdPts} pt)`,
-                      `🥉 3rd place (+${thirdPts} pt)`
-                    )}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleSinglePlacement(row.user.id, 3)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-900 transition hover:bg-orange-100 disabled:opacity-50"
+                    >
+                      <span>
+                        {tr(
+                          `🥉 Terzo posto (+${thirdPts} pt)`,
+                          `🥉 3rd place (+${thirdPts} pt)`
+                        )}
+                      </span>
+                    </button>
+                  </>
+                )}
 
                 {!isEditing ? (
                   <button

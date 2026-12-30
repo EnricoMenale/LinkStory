@@ -85,6 +85,26 @@ export interface DailyBonusDateEntry {
   points: number;
 }
 
+export interface GameTimeEntry {
+  id: string;
+  groupId: string;
+  seasonNumber: number;
+  gameId: string;
+  userId: string;
+  puzzleDay: string;
+  /** Tempo di completamento in secondi interi (> 0) */
+  timeSeconds: number;
+  /** Posizione effettiva calcolata in giornata con parimerito denso (1, 2, 3, 4...) */
+  effectiveRank: number;
+  pointsAwarded: number;
+  createdAt: string;
+}
+
+export interface DailyTimeEntryInput {
+  userId: string;
+  timeSeconds: number;
+}
+
 export interface ScoreReaction {
   id: string;
   groupId: string;
@@ -175,6 +195,7 @@ export interface GroupSnapshot {
   playerMedals?: Record<string, PlayerMedal[]>;
   dailySnapshots?: DailyScoreSnapshotEntry[];
   dailyBonusDates?: DailyBonusDateEntry[];
+  timeEntries?: GameTimeEntry[];
 }
 
 export interface LeaderboardRow {

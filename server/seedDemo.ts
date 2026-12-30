@@ -328,9 +328,181 @@ for (const c of chatSamples) {
   });
 }
 
+// Chiude la Stagione 1 (così ci sono Medaglie, Season 1 Wrapped e Sola Lettura)
+// e avvia la Stagione 2 con tempi cronometrati già popolati per testare subito velocità, medie e inserimento tempi!
+const season1EndedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+raw.seasons = [
+  {
+    number: 1,
+    status: 'completed',
+    startedAt: raw.seasons[0]?.startedAt ?? new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString(),
+    endedAt: season1EndedAt,
+    scheduledEndDate: '2026-12-31',
+  },
+  {
+    number: 2,
+    status: 'active',
+    startedAt: season1EndedAt,
+    scheduledEndDate: '2027-06-30',
+  },
+];
+
+// Tempi demo per Stagione 2 (2 giornate su tutti e 5 i giochi)
+const s2Day1 = new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const s2Day2 = new Date().toISOString().slice(0, 10);
+raw.timeEntries = raw.timeEntries ?? [];
+
+const s2TimesPlan: Array<{
+  day: string;
+  gameId: string;
+  times: Array<{ userId: string; timeSeconds: number }>;
+}> = [
+  {
+    day: s2Day1,
+    gameId: 'game-queens',
+    times: [
+      { userId: enrico.id, timeSeconds: 42 },
+      { userId: giulia.id, timeSeconds: 42 }, // parimerito 1°!
+      { userId: antonio.id, timeSeconds: 58 },
+      { userId: gregory.id, timeSeconds: 74 },
+      { userId: matteo.id, timeSeconds: 95 },
+    ],
+  },
+  {
+    day: s2Day1,
+    gameId: 'game-zip',
+    times: [
+      { userId: giulia.id, timeSeconds: 29 },
+      { userId: enrico.id, timeSeconds: 36 },
+      { userId: gregory.id, timeSeconds: 44 },
+      { userId: antonio.id, timeSeconds: 52 },
+    ],
+  },
+  {
+    day: s2Day1,
+    gameId: 'game-sumbreak',
+    times: [
+      { userId: antonio.id, timeSeconds: 38 },
+      { userId: enrico.id, timeSeconds: 45 },
+      { userId: matteo.id, timeSeconds: 51 },
+    ],
+  },
+  {
+    day: s2Day2,
+    gameId: 'game-queens',
+    times: [
+      { userId: giulia.id, timeSeconds: 37 },
+      { userId: enrico.id, timeSeconds: 48 },
+      { userId: gregory.id, timeSeconds: 55 },
+      { userId: antonio.id, timeSeconds: 66 },
+    ],
+  },
+  {
+    day: s2Day2,
+    gameId: 'game-patches',
+    times: [
+      { userId: enrico.id, timeSeconds: 54 },
+      { userId: antonio.id, timeSeconds: 61 },
+      { userId: giulia.id, timeSeconds: 68 },
+    ],
+  },
+  {
+    day: s2Day2,
+    gameId: 'game-wend',
+    times: [
+      { userId: matteo.id, timeSeconds: 33 },
+      { userId: giulia.id, timeSeconds: 41 },
+      { userId: enrico.id, timeSeconds: 49 },
+    ],
+  },
+];
+
+const s2Cum = new Map<
+  string,
+  { wins: number; seconds: number; thirds: number; points: number; updatedAt: string }
+>();
+
+for (const item of s2TimesPlan) {
+  const game = games.find((g) => g.id === item.gameId);
+  if (!game) continue;
+  const distinct = Array.from(new Set(item.times.map((t) => t.timeSeconds))).sort(
+    (a, b) => a - b
+  );
+  const ts = `${item.day}T10:30:00.000Z`;
+
+  for (const t of item.times) {
+    const rank = distinct.indexOf(t.timeSeconds) + 1;
+    const pts =
+      rank === 1
+        ? 3 * game.pointsPerWin
+        : rank === 2
+        ? 2 * game.pointsPerWin
+        : rank === 3
+        ? 1 * game.pointsPerWin
+        : 0;
+
+    raw.timeEntries.push({
+      id: crypto.randomUUID(),
+      groupId: group.id,
+      seasonNumber: 2,
+      gameId: game.id,
+      userId: t.userId,
+      puzzleDay: item.day,
+      timeSeconds: t.timeSeconds,
+      effectiveRank: rank,
+      pointsAwarded: pts,
+      createdAt: ts,
+    });
+
+    if (pts > 0) {
+      const key = `${game.id}|${t.userId}`;
+      const prev = s2Cum.get(key) ?? {
+        wins: 0,
+        seconds: 0,
+        thirds: 0,
+        points: 0,
+        updatedAt: ts,
+      };
+      const next = {
+        wins: prev.wins + (rank === 1 ? 1 : 0),
+        seconds: prev.seconds + (rank === 2 ? 1 : 0),
+        thirds: prev.thirds + (rank === 3 ? 1 : 0),
+        points: prev.points + pts,
+        updatedAt: ts,
+      };
+      s2Cum.set(key, next);
+
+      raw.dailyScoreSnapshots.push({
+        groupId: group.id,
+        seasonNumber: 2,
+        gameId: game.id,
+        userId: t.userId,
+        puzzleDay: item.day,
+        points: next.points,
+      });
+    }
+  }
+}
+
+for (const [key, val] of s2Cum.entries()) {
+  const [gameId, userId] = key.split('|');
+  raw.scores.push({
+    id: crypto.randomUUID(),
+    groupId: group.id,
+    seasonNumber: 2,
+    gameId,
+    userId,
+    wins: val.wins,
+    seconds: val.seconds,
+    thirds: val.thirds,
+    points: val.points,
+    updatedAt: val.updatedAt,
+  });
+}
+
 fs.writeFileSync(DEMO_DB_PATH, JSON.stringify(raw, null, 2), 'utf-8');
 console.log(
-  `[LinkStory Demo] Dataset demo pronto in ${DEMO_DB_PATH}!\n` +
+  `[LinkStory Demo] Dataset demo pronto in ${DEMO_DB_PATH} (Stagione 1 conclusa + Stagione 2 attiva con tempi cronometrati)!\n` +
     `  -> Utenti demo: enrico / demo123 (creatore), gregory / demo123, antonio / demo123, giulia / demo123, matteo / demo123\n` +
     `  -> Admin sistema: Admin / 689951`
 );

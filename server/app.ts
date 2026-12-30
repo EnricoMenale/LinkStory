@@ -461,6 +461,28 @@ export function createServerApp(store = new LocalJsonStore()) {
     })
   );
 
+  app.post(
+    '/api/groups/:groupId/scores/times',
+    wrap((req, res) => {
+      const actor = store.authenticateToken(extractBearerToken(req));
+      const entries = Array.isArray(req.body?.entries)
+        ? req.body.entries.map(
+            (e: { userId?: unknown; timeSeconds?: unknown }) => ({
+              userId: String(e?.userId ?? ''),
+              timeSeconds: Number(e?.timeSeconds),
+            })
+          )
+        : [];
+      const scores = store.awardBatchTimes(
+        actor,
+        String(req.params.groupId),
+        String(req.body?.gameId ?? ''),
+        entries
+      );
+      res.json({ scores });
+    })
+  );
+
   app.put(
     '/api/groups/:groupId/scores/manual',
     wrap((req, res) => {

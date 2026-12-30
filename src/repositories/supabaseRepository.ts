@@ -5,6 +5,7 @@ import type {
   CreateGameInput,
   CreateGroupInput,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
   Group,
   GroupInvitation,
@@ -352,6 +353,20 @@ export class SupabaseRepository implements LinkStoryRepository {
     });
   }
 
+  async awardBatchTimes(
+    token: string,
+    groupId: string,
+    gameId: string,
+    entries: DailyTimeEntryInput[]
+  ): Promise<ScoreEntry[]> {
+    return this.rpc<ScoreEntry[]>('ls_award_batch_times', {
+      p_token: token,
+      p_group_id: groupId,
+      p_game_id: gameId,
+      p_entries: entries,
+    });
+  }
+
   async setScoreManual(
     token: string,
     groupId: string,
@@ -467,6 +482,11 @@ export class SupabaseRepository implements LinkStoryRepository {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'scores' },
+        () => onChange()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_time_entries' },
         () => onChange()
       )
       .on(

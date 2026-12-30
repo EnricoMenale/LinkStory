@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_GAMES_SEED } from '../src/lib/constants';
 import {
   computeLeaderboard,
+  formatDurationSeconds,
   getPlayableMembers,
   getPointsForPlace,
+  parseMinutesSecondsToTotal,
   resolveDailyPlacementsWithTies,
+  resolveDailyTimesWithTies,
 } from '../src/lib/scoring';
+import { computeSpeedStats } from '../src/lib/analytics';
 import type { Game, ScoreEntry, User } from '../src/types/models';
 
 const now = '2026-01-01T10:00:00.000Z';
@@ -212,5 +216,103 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
       ['u2', 1],
       ['u3', 2],
     ]);
+  });
+
+  it('Stagione 2+: risolve i tempi (minuti e secondi) con parimerito denso (tempi più bassi = migliore prestazione) e calcola record di velocità e medie', () => {
+    expect(formatDurationSeconds(42)).toBe('0:42');
+    expect(formatDurationSeconds(85)).toBe('1:25');
+    expect(parseMinutesSecondsToTotal('1', '25')).toBe(85);
+    expect(parseMinutesSecondsToTotal('', '45')).toBe(45);
+    expect(parseMinutesSecondsToTotal('0', '0')).toBeNull();
+    expect(parseMinutesSecondsToTotal('1', '65')).toBeNull();
+
+    // Gioco peso 2 (Queens: +6/+4/+2/0) con parimerito al 1° posto a 0:45
+    const resolvedWeight2 = resolveDailyTimesWithTies(
+      [
+        { userId: 'u1', timeSeconds: 70 }, // 1:10 -> 2° (+4)
+        { userId: 'u2', timeSeconds: 45 }, // 0:45 -> 1° (+6)
+        { userId: 'u3', timeSeconds: 45 }, // 0:45 -> 1° (+6)
+        { userId: 'u4', timeSeconds: 95 }, // 1:35 -> 3° (+2)
+        { userId: 'u5', timeSeconds: 120 }, // 2:00 -> 4° (0)
+      ],
+      2
+    );
+    expect(
+      resolvedWeight2.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
+    ).toEqual([
+      ['u2', 1, 6],
+      ['u3', 1, 6],
+      ['u1', 2, 4],
+      ['u4', 3, 2],
+      ['u5', 4, 0],
+    ]);
+
+    // Gioco peso 1 (SumBreak: +3/+2/+1/0)
+    const resolvedWeight1 = resolveDailyTimesWithTies(
+      [
+        { userId: 'u1', timeSeconds: 30 },
+        { userId: 'u2', timeSeconds: 50 },
+        { userId: 'u3', timeSeconds: 65 },
+      ],
+      1
+    );
+    expect(
+      resolvedWeight1.map((r) => [r.userId, r.effectiveRank, r.pointsAwarded])
+    ).toEqual([
+      ['u1', 1, 3],
+      ['u2', 2, 2],
+      ['u3', 3, 1],
+    ]);
+
+    // Statistiche di velocità (record e medie)
+    const speedStats = computeSpeedStats(users, games, [
+      {
+        id: 't1',
+        groupId: 'g1',
+        seasonNumber: 2,
+        gameId: 'game-queens',
+        userId: 'u1',
+        puzzleDay: '2027-01-02',
+        timeSeconds: 40,
+        effectiveRank: 1,
+        pointsAwarded: 6,
+        createdAt: '2027-01-02T10:00:00.000Z',
+      },
+      {
+        id: 't2',
+        groupId: 'g1',
+        seasonNumber: 2,
+        gameId: 'game-queens',
+        userId: 'u1',
+        puzzleDay: '2027-01-03',
+        timeSeconds: 60,
+        effectiveRank: 2,
+        pointsAwarded: 4,
+        createdAt: '2027-01-03T10:00:00.000Z',
+      },
+      {
+        id: 't3',
+        groupId: 'g1',
+        seasonNumber: 2,
+        gameId: 'game-queens',
+        userId: 'u2',
+        puzzleDay: '2027-01-02',
+        timeSeconds: 55,
+        effectiveRank: 2,
+        pointsAwarded: 4,
+        createdAt: '2027-01-02T10:00:00.000Z',
+      },
+    ]);
+
+    expect(speedStats.totalEntries).toBe(3);
+    expect(speedStats.fastestOverall?.userId).toBe('u1');
+    expect(speedStats.fastestOverall?.timeSeconds).toBe(40);
+    const queensSummary = speedStats.gameSummaries.find(
+      (g) => g.game.id === 'game-queens'
+    );
+    expect(queensSummary?.record?.timeSeconds).toBe(40);
+    expect(queensSummary?.playerStats[0].user.id).toBe('u1');
+    expect(queensSummary?.playerStats[0].avgSeconds).toBe(50);
+    expect(queensSummary?.playerStats[0].bestSeconds).toBe(40);
   });
 });

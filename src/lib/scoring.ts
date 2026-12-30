@@ -1,6 +1,7 @@
 import type {
   BonusScoreEntry,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
   LeaderboardRow,
   PodiumPlace,
@@ -215,4 +216,83 @@ export function formatPodiumSummary(
   thirds: number
 ): string {
   return `🥇 ${wins} · 🥈 ${seconds} · 🥉 ${thirds}`;
+}
+
+/**
+ * Formatta un tempo in secondi interi come "m:ss" (es. 42 -> "0:42", 85 -> "1:25").
+ */
+export function formatDurationSeconds(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Converte input minuti e secondi in secondi totali (> 0), oppure null se entrambi vuoti / non validi.
+ */
+export function parseMinutesSecondsToTotal(
+  minutesRaw: string,
+  secondsRaw: string
+): number | null {
+  const mTrim = minutesRaw.trim();
+  const sTrim = secondsRaw.trim();
+  if (mTrim === '' && sTrim === '') return null;
+  if (mTrim !== '' && !/^\d+$/.test(mTrim)) return null;
+  if (sTrim !== '' && !/^\d+$/.test(sTrim)) return null;
+  const mins = mTrim === '' ? 0 : Number.parseInt(mTrim, 10);
+  const secs = sTrim === '' ? 0 : Number.parseInt(sTrim, 10);
+  if (mins < 0 || mins > 599 || secs < 0 || secs > 59) return null;
+  const total = mins * 60 + secs;
+  return total > 0 ? total : null;
+}
+
+export interface ResolvedDailyTimeAward {
+  userId: string;
+  timeSeconds: number;
+  effectiveRank: number;
+  pointsAwarded: number;
+}
+
+/**
+ * Dalla Stagione 2 in poi: risolve i tempi di completamento giornalieri
+ * applicando la regola del parimerito denso ("dense rank"):
+ * - Tempo più basso = migliore prestazione (1° posto).
+ * - Tempi identici condividono la stessa posizione e contano insieme come UNA singola posizione
+ *   (es. due 1° a 0:45 -> entrambi 1°, il successivo a 0:52 è 2°, il successivo a 1:04 è 3°).
+ * - Punteggi: 3*W / 2*W / 1*W / 0 (cioè +6/+4/+2 o +3/+2/+1, 0 dal 4° in poi).
+ */
+export function resolveDailyTimesWithTies(
+  entries: DailyTimeEntryInput[],
+  pointsPerWin: number
+): ResolvedDailyTimeAward[] {
+  const byUser = new Map<string, number>();
+  for (const item of entries) {
+    if (
+      item.userId &&
+      Number.isInteger(item.timeSeconds) &&
+      item.timeSeconds > 0
+    ) {
+      byUser.set(item.userId, item.timeSeconds);
+    }
+  }
+
+  const sorted = Array.from(byUser.entries())
+    .map(([userId, timeSeconds]) => ({ userId, timeSeconds }))
+    .sort((a, b) => a.timeSeconds - b.timeSeconds);
+
+  const distinctTimes = Array.from(
+    new Set(sorted.map((s) => s.timeSeconds))
+  ).sort((a, b) => a - b);
+
+  return sorted.map((entry) => {
+    const effectiveRank = distinctTimes.indexOf(entry.timeSeconds) + 1;
+    const pointsAwarded = getPointsForPlace(effectiveRank, pointsPerWin);
+    return {
+      userId: entry.userId,
+      timeSeconds: entry.timeSeconds,
+      effectiveRank,
+      pointsAwarded,
+    };
+  });
 }

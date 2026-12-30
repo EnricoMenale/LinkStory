@@ -6,9 +6,10 @@ import { usePreferences } from '../lib/preferences';
 import {
   computeHeadToHead,
   computePlayerRadarProfile,
+  computeSpeedStats,
   type BuildTimelineParams,
 } from '../lib/analytics';
-import { getPlayableMembers } from '../lib/scoring';
+import { formatDurationSeconds, getPlayableMembers } from '../lib/scoring';
 import type { User } from '../types/models';
 
 interface HeadToHeadViewProps {
@@ -90,6 +91,14 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
     timelineParams.scores,
     timelineParams.bonusScores
   );
+
+  const speedStats = computeSpeedStats(
+    timelineParams.members,
+    timelineParams.games,
+    timelineParams.timeEntries ?? []
+  );
+  const speedA = speedStats.playerSummaries.find((p) => p.user.id === userA.id);
+  const speedB = speedStats.playerSummaries.find((p) => p.user.id === userB.id);
 
   const swapPlayers = () => {
     setUserAId(userB.id);
@@ -331,9 +340,72 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
                 style={{ width: `${row.sharePercentA}%` }}
               />
             </div>
+
+            {(speedA?.perGame[row.game.id] || speedB?.perGame[row.game.id]) && (
+              <div className="mt-1.5 flex items-center justify-between text-[10px] font-semibold text-queens-muted">
+                <span>
+                  {speedA?.perGame[row.game.id]
+                    ? `⏱ ${tr('Media', 'Avg')} ${formatDurationSeconds(
+                        speedA.perGame[row.game.id].avgSeconds
+                      )} · PB ${formatDurationSeconds(
+                        speedA.perGame[row.game.id].bestSeconds
+                      )}`
+                    : '—'}
+                </span>
+                <span>
+                  {speedB?.perGame[row.game.id]
+                    ? `⏱ ${tr('Media', 'Avg')} ${formatDurationSeconds(
+                        speedB.perGame[row.game.id].avgSeconds
+                      )} · PB ${formatDurationSeconds(
+                        speedB.perGame[row.game.id].bestSeconds
+                      )}`
+                    : '—'}
+                </span>
+              </div>
+            )}
           </div>
         ))}
       </div>
+
+      {/* Confronto Velocità Globale (Stagione 2+) */}
+      {(speedA || speedB) && (
+        <div className="grid grid-cols-1 gap-3 rounded-2xl border border-queens-border bg-queens-canvas/60 p-4 sm:grid-cols-2">
+          <div className="rounded-xl border border-sky-300/60 bg-white p-3">
+            <p className="text-[11px] font-extrabold text-sky-700 dark:text-sky-300">
+              ⏱ {comparison.nameA}
+            </p>
+            {speedA ? (
+              <p className="mt-1 text-xs font-bold text-queens-ink">
+                {tr('Media', 'Avg')}:{' '}
+                {formatDurationSeconds(speedA.avgTimeSeconds)} · ⚡ PB:{' '}
+                {formatDurationSeconds(speedA.bestTimeSeconds)} (
+                {speedA.bestGameName})
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-queens-muted">
+                {tr('Nessun tempo registrato', 'No times recorded')}
+              </p>
+            )}
+          </div>
+          <div className="rounded-xl border border-amber-300/60 bg-white p-3">
+            <p className="text-[11px] font-extrabold text-amber-700 dark:text-amber-300">
+              ⏱ {comparison.nameB}
+            </p>
+            {speedB ? (
+              <p className="mt-1 text-xs font-bold text-queens-ink">
+                {tr('Media', 'Avg')}:{' '}
+                {formatDurationSeconds(speedB.avgTimeSeconds)} · ⚡ PB:{' '}
+                {formatDurationSeconds(speedB.bestTimeSeconds)} (
+                {speedB.bestGameName})
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-queens-muted">
+                {tr('Nessun tempo registrato', 'No times recorded')}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

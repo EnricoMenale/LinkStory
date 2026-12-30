@@ -4,6 +4,7 @@ import type {
   CreateGameInput,
   CreateGroupInput,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
   Group,
   GroupInvitation,
@@ -122,6 +123,12 @@ export interface LinkStoryRepository {
     groupId: string,
     gameId: string,
     placements: DailyPlacementInput[]
+  ): Promise<ScoreEntry[]>;
+  awardBatchTimes(
+    token: string,
+    groupId: string,
+    gameId: string,
+    entries: DailyTimeEntryInput[]
   ): Promise<ScoreEntry[]>;
   setScoreManual(
     token: string,

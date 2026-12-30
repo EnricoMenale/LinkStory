@@ -129,6 +129,13 @@ function createInProcessRepo(
         gameId,
         placements
       ),
+    awardBatchTimes: async (token, groupId, gameId, entries) =>
+      store.awardBatchTimes(
+        store.authenticateToken(token),
+        groupId,
+        gameId,
+        entries
+      ),
     setScoreManual: async (token, groupId, gameId, targetUserId, points) =>
       store.setScoreManual(
         store.authenticateToken(token),
@@ -412,8 +419,8 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
       name: /Opzioni messaggio/i,
     });
     expect(firstMenuTriggers.length).toBeGreaterThanOrEqual(4);
-    // In Attività (ordine dal più recente al più vecchio) eliminiamo l'ultimo elemento (SumBreak da 0 a 3)
-    fireEvent.click(firstMenuTriggers[firstMenuTriggers.length - 1]);
+    // In Attività (ordine cronologico: più vecchi in alto, più recenti in basso) eliminiamo il primo elemento (SumBreak da 0 a 3)
+    fireEvent.click(firstMenuTriggers[0]);
     fireEvent.click(screen.getByRole('menuitem', { name: /Elimina/i }));
     fireEvent.click(screen.getByRole('button', { name: /Conferma elimina/i }));
     await waitFor(() => {
@@ -751,7 +758,7 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
         screen.getByRole('button', { name: /Nascondi avvisi \(1\)/i })
       ).toBeInTheDocument();
       expect(
-        screen.getByRole('tab', { name: /Attività 6/i })
+        screen.getByRole('tab', { name: /^Attività$/i })
       ).toBeInTheDocument();
     });
 
@@ -1467,5 +1474,142 @@ describe('UI Integrazione: Casella Posta Inviti, Pop-up Login, Pulsanti Admin e 
     await waitFor(() => {
       expect(screen.getByText('Marco Aurelio Rossini')).toBeInTheDocument();
     });
+  });
+
+  it('dalla Stagione 2 in poi usa inserimento tempi (min:sec) con calcolo automatico + record velocità/medie e nasconde completamente l’assegnazione punteggi nelle stagioni precedenti', async () => {
+    const marco = store.register({
+      firstName: 'Marco',
+      lastName: 'Rossi',
+      username: 'marco_r',
+      password: 'password123',
+    });
+    const elena = store.register({
+      firstName: 'Elena',
+      lastName: 'Neri',
+      username: 'elena_n',
+      password: 'password123',
+    });
+    const luca = store.register({
+      firstName: 'Luca',
+      lastName: 'Bianchi',
+      username: 'luca_b',
+      password: 'password123',
+    });
+
+    const group = store.createGroup(marco.user, {
+      name: 'Gruppo Crono',
+      memberUsernames: ['elena_n', 'luca_b'],
+    });
+    store.respondGroupInvitation(
+      elena.user,
+      store.listMyPendingInvitations(elena.user)[0].id,
+      'accept'
+    );
+    store.respondGroupInvitation(
+      luca.user,
+      store.listMyPendingInvitations(luca.user)[0].id,
+      'accept'
+    );
+
+    // Qualche punto nella Stagione 1 e chiusura della Stagione 1 -> inizia Stagione 2
+    store.awardPlacement(marco.user, group.id, 'game-queens', marco.user.id, 1);
+    const adminSession = store.login({
+      username: 'Admin',
+      password: String(689951),
+    });
+    store.endCurrentSeason(adminSession.user);
+
+    // Marca il Wrapped Stagione 1 come già visto per non sovrapporre la modale al test
+    window.localStorage.setItem(
+      `linkstory_wrapped_seen_${marco.user.id}_s1`,
+      '1'
+    );
+
+    render(<App />);
+
+    // Login come Marco (Admin del gruppo) -> apre direttamente Stagione 2 (attuale)
+    fireEvent.change(screen.getByLabelText(/^Username/i), {
+      target: { value: 'marco_r' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Accedi a LinkStory/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Gruppo Crono').length).toBeGreaterThan(0);
+    });
+
+    // Va su Queens nella Stagione 2
+    fireEvent.click(screen.getAllByRole('button', { name: /Queens/i })[0]);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Inserisci tempi/i })
+      ).toBeInTheDocument();
+    });
+
+    // In Stagione 2 NON devono apparire i vecchi pulsanti 1°/2°/3° posto né "Assegna con parimerito"
+    expect(
+      screen.queryByRole('button', { name: /Assegna con parimerito/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Primo posto/i })
+    ).not.toBeInTheDocument();
+
+    // Apre il pannello tempi e inserisce: Marco 0:45, Elena 0:45 (parimerito 1° -> +6 pt), Luca 1:10 (2° -> +4 pt)
+    fireEvent.click(screen.getByRole('button', { name: /Inserisci tempi/i }));
+
+    fireEvent.change(screen.getByLabelText(/Secondi di Marco Rossi/i), {
+      target: { value: '45' },
+    });
+    fireEvent.change(screen.getByLabelText(/Secondi di Elena Neri/i), {
+      target: { value: '45' },
+    });
+    fireEvent.change(screen.getByLabelText(/Minuti di Luca Bianchi/i), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText(/Secondi di Luca Bianchi/i), {
+      target: { value: '10' },
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Calcola e assegna punteggi/i })
+    );
+
+    await waitFor(() => {
+      // Punteggi calcolati automaticamente (+6 a Marco ed Elena, +4 a Luca)
+      expect(screen.getAllByText('6 pt').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('4 pt').length).toBeGreaterThanOrEqual(1);
+      // Sezione Record di Velocità & Medie popolata con 0:45 e 1:10
+      expect(screen.getByText(/Velocità & Record · Queens/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/0:45/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/1:10/).length).toBeGreaterThan(0);
+    });
+
+    // Ora l'Admin seleziona la Stagione 1 (precedente): NON deve vedere alcuna sezione per assegnare punteggi!
+    fireEvent.click(
+      screen.getByRole('button', { name: /Seleziona stagione/i })
+    );
+    fireEvent.click(screen.getByRole('option', { name: /Stagione 1/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Stagione 1 conclusa \(sola lettura\)/i)
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole('button', { name: /Inserisci tempi/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Assegna con parimerito/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Primo posto/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^Modifica$/i })
+    ).not.toBeInTheDocument();
   });
 });

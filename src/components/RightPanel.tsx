@@ -28,7 +28,13 @@ import { isGroupAdminUser } from '../lib/constants';
 import { localizeSystemChatMessage, usePreferences } from '../lib/preferences';
 import { getPlayableMembers } from '../lib/scoring';
 import { sanitizePlainText } from '../lib/validation';
-import type { ChatMessage, Group, ScoreEditGrant, User } from '../types/models';
+import type {
+  ChatMessage,
+  Group,
+  ScoreEditGrant,
+  Season,
+  User,
+} from '../types/models';
 
 const CHAT_EDIT_WINDOW_MS = 15 * 60 * 1000; // 15 minuti
 const NOTICE_PREFS_STORAGE_PREFIX = 'linkstory_notice_prefs_';
@@ -73,6 +79,9 @@ interface RightPanelProps {
   currentUser: User;
   groups: Group[];
   activeGroup: Group | null;
+  seasons?: Season[];
+  selectedSeason?: number;
+  currentSeasonNumber?: number;
   isPastSeason?: boolean;
   messages: ChatMessage[];
   scoreGrants: ScoreEditGrant[];
@@ -127,6 +136,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   currentUser,
   groups,
   activeGroup,
+  seasons = [],
+  selectedSeason = 1,
+  currentSeasonNumber = 1,
   isPastSeason = false,
   messages,
   scoreGrants,
@@ -146,6 +158,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   const [chatText, setChatText] = useState('');
   const [feedTab, setFeedTab] = useState<'chat' | 'activity'>('chat');
+  const [activitySeason, setActivitySeason] = useState<number>(selectedSeason);
   const [sendAsNotice, setSendAsNotice] = useState(false);
   const [chatWarning, setChatWarning] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -185,34 +198,53 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   }, [activeGroup?.id]);
 
   useEffect(() => {
+    setActivitySeason(selectedSeason);
+  }, [selectedSeason]);
+
+  useEffect(() => {
     if (!isGroupCreator && sendAsNotice) {
       setSendAsNotice(false);
     }
   }, [isGroupCreator, sendAsNotice]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, activeGroup?.id]);
+  // Log automatici punteggi separati nel tab "Attività" dedicato, filtrati per la stagione scelta
+  // e ordinati cronologicamente (più recenti in basso)
+  const activityMessages = useMemo(() => {
+    const allNotices = messages
+      .filter((m) => m.kind === 'score_notice')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
-  useEffect(() => {
-    if (!openMenuMsgId) return;
-    const handleOutsideClick = () => setOpenMenuMsgId(null);
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuMsgId(null);
-    };
-    document.addEventListener('click', handleOutsideClick);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('click', handleOutsideClick);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, [openMenuMsgId]);
+    if (seasons.length <= 1) {
+      return allNotices;
+    }
 
-  // Log automatici punteggi separati nel tab "Attività" dedicato
-  const activityMessages = useMemo(
-    () => messages.filter((m) => m.kind === 'score_notice'),
-    [messages]
-  );
+    const sortedSeasons = [...seasons].sort((a, b) => a.number - b.number);
+    const targetSeasonObj =
+      sortedSeasons.find((s) => s.number === activitySeason) ??
+      sortedSeasons[sortedSeasons.length - 1];
+    if (!targetSeasonObj) return allNotices;
+
+    const startMs =
+      targetSeasonObj.number === 1
+        ? null
+        : Date.parse(targetSeasonObj.startedAt);
+    const endMs =
+      targetSeasonObj.status === 'completed' && targetSeasonObj.endedAt
+        ? Date.parse(targetSeasonObj.endedAt)
+        : null;
+
+    return allNotices.filter((m) => {
+      const tMs = Date.parse(m.createdAt);
+      if (Number.isNaN(tMs)) return true;
+      if (startMs !== null && !Number.isNaN(startMs) && tMs < startMs) {
+        return false;
+      }
+      if (endMs !== null && !Number.isNaN(endMs) && tMs > endMs) {
+        return false;
+      }
+      return true;
+    });
+  }, [messages, seasons, activitySeason]);
 
   // Nella Chat restano solo conversazioni reali, richieste permesso e comunicazioni del creatore (group_notice)
   const chatBlocks: ChatRenderBlock[] = useMemo(() => {
@@ -236,6 +268,31 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     }
     return blocks;
   }, [messages]);
+
+  const chatMessagesCount = useMemo(
+    () => messages.filter((m) => m.kind !== 'score_notice').length,
+    [messages]
+  );
+
+  // Auto-scroll SOLO nella Chat quando arrivano nuovi messaggi di conversazione (mai sul feed Attività!)
+  useEffect(() => {
+    if (feedTab !== 'chat') return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chatMessagesCount, activeGroup?.id, feedTab]);
+
+  useEffect(() => {
+    if (!openMenuMsgId) return;
+    const handleOutsideClick = () => setOpenMenuMsgId(null);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuMsgId(null);
+    };
+    document.addEventListener('click', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('click', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openMenuMsgId]);
 
   // Fissa lo stato iniziale dei blocchi appena comparsi usando defaultHidden,
   // così nascondere un blocco non chiude gli altri già visibili ma ricorda la preferenza per nuovi avvisi e login futuri
@@ -759,13 +816,39 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             >
               <Activity className="h-3.5 w-3.5" />
               <span>{tr('Attività', 'Activity')}</span>
-              {activityMessages.length > 0 && (
-                <span className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-extrabold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-                  {activityMessages.length}
-                </span>
-              )}
             </button>
           </div>
+
+          {feedTab === 'activity' && seasons.length > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label
+                htmlFor="activity-season-select"
+                className="text-[11px] font-bold text-queens-muted"
+              >
+                {tr('Mostra attività:', 'Show activity:')}
+              </label>
+              <select
+                id="activity-season-select"
+                aria-label={tr('Seleziona stagione attività', 'Select activity season')}
+                value={activitySeason}
+                onChange={(e) => setActivitySeason(Number(e.target.value))}
+                className="rounded-lg border border-queens-border bg-queens-canvas px-2 py-1 text-[11px] font-bold text-queens-ink outline-none focus:border-queens-sky"
+              >
+                {[...seasons]
+                  .sort((a, b) => b.number - a.number)
+                  .map((s) => (
+                    <option key={`act-s-${s.number}`} value={s.number}>
+                      {s.number === currentSeasonNumber
+                        ? tr(
+                            `Stagione ${s.number} (attuale)`,
+                            `Season ${s.number} (current)`
+                          )
+                        : tr(`Stagione ${s.number}`, `Season ${s.number}`)}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Contenuto Tab Attivo: Chat oppure Feed Attività */}
@@ -781,12 +864,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             activityMessages.length === 0 ? (
               <div className="flex h-full items-center justify-center px-4 text-center text-xs text-queens-muted">
                 {tr(
-                  'Nessun aggiornamento punteggio registrato finora.',
-                  'No score updates recorded yet.'
+                  `Nessun aggiornamento punteggio registrato nella Stagione ${activitySeason}.`,
+                  `No score updates recorded in Season ${activitySeason}.`
                 )}
               </div>
             ) : (
-              [...activityMessages].reverse().map((notice) => (
+              activityMessages.map((notice) => (
                 <div
                   key={notice.id}
                   className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-950 shadow-sm dark:border-amber-500/45 dark:bg-amber-950/65 dark:text-amber-100"

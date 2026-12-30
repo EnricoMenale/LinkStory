@@ -306,6 +306,23 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON public.chat_messages (group_id, created_at);
 
+CREATE TABLE IF NOT EXISTS public.game_time_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
+  season_number INTEGER NOT NULL DEFAULT 2,
+  game_id UUID NOT NULL REFERENCES public.games(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  puzzle_day DATE NOT NULL,
+  time_seconds INTEGER NOT NULL CHECK (time_seconds BETWEEN 1 AND 35999),
+  effective_rank INTEGER NOT NULL CHECK (effective_rank >= 1),
+  points_awarded INTEGER NOT NULL DEFAULT 0 CHECK (points_awarded >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (group_id, season_number, game_id, user_id, puzzle_day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_time_entries_group_season
+  ON public.game_time_entries (group_id, season_number, game_id, puzzle_day);
+
 -- ----------------------------------------------------------------------------
 -- 2. ROW LEVEL SECURITY (RLS)
 -- ----------------------------------------------------------------------------
@@ -325,6 +342,10 @@ ALTER TABLE public.daily_sweep_bonuses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.score_reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.score_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.game_time_entries ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "deny_direct_game_time_entries" ON public.game_time_entries;
+CREATE POLICY "deny_direct_game_time_entries" ON public.game_time_entries FOR ALL USING (FALSE);
 
 DROP POLICY IF EXISTS "realtime_read_seasons" ON public.seasons;
 CREATE POLICY "realtime_read_seasons" ON public.seasons FOR SELECT USING (TRUE);
@@ -2523,6 +2544,27 @@ BEGIN
         WHERE b.group_id = p_group_id AND b.season_number = v_target_season
       ),
       '[]'::jsonb
+    ),
+    'timeEntries', COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', t.id,
+            'groupId', t.group_id,
+            'seasonNumber', t.season_number,
+            'gameId', t.game_id,
+            'userId', t.user_id,
+            'puzzleDay', to_char(t.puzzle_day, 'YYYY-MM-DD'),
+            'timeSeconds', t.time_seconds,
+            'effectiveRank', t.effective_rank,
+            'pointsAwarded', t.points_awarded,
+            'createdAt', t.created_at
+          ) ORDER BY t.created_at ASC
+        )
+        FROM public.game_time_entries t
+        WHERE t.group_id = p_group_id AND t.season_number = v_target_season
+      ),
+      '[]'::jsonb
     )
   );
 END;
@@ -2925,6 +2967,199 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.ls_award_batch_times(
+  p_token TEXT,
+  p_group_id UUID,
+  p_game_id UUID,
+  p_entries JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor public.users := public._ls_resolve_session(p_token);
+  v_group public.groups := public._ls_require_score_editor(v_actor, p_group_id);
+  v_season INTEGER := public._ls_current_season_number();
+  v_today DATE := public._ls_puzzle_day(NOW());
+  v_game public.games;
+  v_target public.users;
+  v_score public.scores;
+  v_old_points INTEGER;
+  v_rec RECORD;
+  v_earned INTEGER;
+  v_add_w INTEGER;
+  v_add_s INTEGER;
+  v_add_t INTEGER;
+  v_summary TEXT := '';
+  v_time_label TEXT;
+BEGIN
+  IF v_season < 2 THEN
+    RAISE EXCEPTION 'L''assegnazione tramite tempi è attiva dalla Stagione 2 in poi.';
+  END IF;
+
+  SELECT * INTO v_game FROM public.games WHERE id = p_game_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Gioco non trovato.'; END IF;
+
+  IF p_entries IS NULL OR jsonb_typeof(p_entries) <> 'array' OR jsonb_array_length(p_entries) = 0 THEN
+    RAISE EXCEPTION 'Inserisci almeno un tempo valido.';
+  END IF;
+
+  FOR v_rec IN
+    WITH raw_items AS (
+      SELECT
+        (elem->>'userId')::uuid AS user_id,
+        (elem->>'timeSeconds')::integer AS time_seconds,
+        ord
+      FROM jsonb_array_elements(p_entries) WITH ORDINALITY AS t(elem, ord)
+    ),
+    dedup AS (
+      SELECT DISTINCT ON (user_id)
+        user_id,
+        time_seconds
+      FROM raw_items
+      ORDER BY user_id, ord DESC
+    ),
+    ranked AS (
+      SELECT
+        user_id,
+        time_seconds,
+        DENSE_RANK() OVER (ORDER BY time_seconds ASC)::integer AS effective_rank
+      FROM dedup
+    )
+    SELECT * FROM ranked ORDER BY time_seconds ASC, user_id ASC
+  LOOP
+    IF v_rec.time_seconds IS NULL OR v_rec.time_seconds < 1 OR v_rec.time_seconds > 35999 THEN
+      RAISE EXCEPTION 'Ogni tempo deve essere un valore valido in minuti e secondi (almeno 0:01).';
+    END IF;
+
+    SELECT u.* INTO v_target
+    FROM public.group_members gm
+    JOIN public.users u ON u.id = gm.user_id
+    WHERE gm.group_id = p_group_id AND gm.user_id = v_rec.user_id AND u.role <> 'admin';
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Uno dei giocatori selezionati non fa parte del gruppo.';
+    END IF;
+
+    IF v_rec.effective_rank = 1 THEN
+      v_earned := 3 * v_game.points_per_win;
+      v_add_w := 1; v_add_s := 0; v_add_t := 0;
+    ELSIF v_rec.effective_rank = 2 THEN
+      v_earned := 2 * v_game.points_per_win;
+      v_add_w := 0; v_add_s := 1; v_add_t := 0;
+    ELSIF v_rec.effective_rank = 3 THEN
+      v_earned := 1 * v_game.points_per_win;
+      v_add_w := 0; v_add_s := 0; v_add_t := 1;
+    ELSE
+      v_earned := 0;
+      v_add_w := 0; v_add_s := 0; v_add_t := 0;
+    END IF;
+
+    INSERT INTO public.game_time_entries (
+      group_id, season_number, game_id, user_id, puzzle_day, time_seconds, effective_rank, points_awarded, created_at
+    )
+    VALUES (
+      p_group_id, v_season, p_game_id, v_rec.user_id, v_today, v_rec.time_seconds, v_rec.effective_rank, v_earned, NOW()
+    )
+    ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+    DO UPDATE SET
+      time_seconds = EXCLUDED.time_seconds,
+      effective_rank = EXCLUDED.effective_rank,
+      points_awarded = EXCLUDED.points_awarded,
+      created_at = NOW();
+
+    v_time_label := (v_rec.time_seconds / 60)::text || ':' || lpad((v_rec.time_seconds % 60)::text, 2, '0');
+    IF v_summary <> '' THEN
+      v_summary := v_summary || ', ';
+    END IF;
+    v_summary := v_summary || trim(v_target.first_name || ' ' || v_target.last_name) || ' ' || v_time_label ||
+      ' (' || v_rec.effective_rank || '°' || CASE WHEN v_earned > 0 THEN ' · +' || v_earned || ' pt' ELSE '' END || ')';
+
+    IF v_earned > 0 THEN
+      SELECT COALESCE(points, 0) INTO v_old_points
+      FROM public.scores
+      WHERE group_id = p_group_id
+        AND season_number = v_season
+        AND game_id = p_game_id
+        AND user_id = v_rec.user_id;
+      IF NOT FOUND THEN v_old_points := 0; END IF;
+
+      INSERT INTO public.scores (group_id, season_number, game_id, user_id, wins, seconds, thirds, points, updated_at)
+      VALUES (p_group_id, v_season, p_game_id, v_rec.user_id, v_add_w, v_add_s, v_add_t, v_earned, NOW())
+      ON CONFLICT (group_id, season_number, game_id, user_id)
+      DO UPDATE SET
+        wins = public.scores.wins + v_add_w,
+        seconds = public.scores.seconds + v_add_s,
+        thirds = public.scores.thirds + v_add_t,
+        points = public.scores.points + v_earned,
+        updated_at = NOW()
+      RETURNING * INTO v_score;
+
+      IF v_old_points <> v_score.points THEN
+        INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+        VALUES (
+          p_group_id,
+          v_actor.id,
+          '@' || v_actor.username || ' ha modificato il punteggio di ' ||
+            trim(v_target.first_name || ' ' || v_target.last_name) ||
+            ' (' || v_game.name || ') da ' || v_old_points || ' a ' || v_score.points,
+          'score_notice'
+        );
+
+        DELETE FROM public.score_reactions
+        WHERE group_id = p_group_id
+          AND season_number = v_season
+          AND target_user_id = v_rec.user_id
+          AND game_id IN (p_game_id::text, 'overall');
+      END IF;
+
+      INSERT INTO public.daily_score_snapshots (group_id, season_number, game_id, user_id, puzzle_day, points, updated_at)
+      VALUES (p_group_id, v_season, p_game_id, v_rec.user_id, v_today, v_score.points, NOW())
+      ON CONFLICT (group_id, season_number, game_id, user_id, puzzle_day)
+      DO UPDATE SET points = EXCLUDED.points, updated_at = NOW();
+
+      IF v_rec.effective_rank = 1 THEN
+        PERFORM public._ls_check_and_award_daily_sweep(v_actor, p_group_id, v_season, v_target, p_game_id);
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF v_summary <> '' THEN
+    INSERT INTO public.chat_messages (group_id, user_id, message, kind)
+    VALUES (
+      p_group_id,
+      v_actor.id,
+      '⏱️ @' || v_actor.username || ' ha registrato i tempi di ' || v_game.name || ': ' || v_summary,
+      'score_notice'
+    );
+  END IF;
+
+  RETURN (
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'id', s.id,
+          'groupId', s.group_id,
+          'seasonNumber', s.season_number,
+          'gameId', s.game_id,
+          'userId', s.user_id,
+          'wins', s.wins,
+          'seconds', s.seconds,
+          'thirds', s.thirds,
+          'points', s.points,
+          'updatedAt', s.updated_at
+        )
+      ),
+      '[]'::jsonb
+    )
+    FROM public.scores s
+    WHERE s.group_id = p_group_id AND s.season_number = v_season AND s.game_id = p_game_id
+  );
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.ls_set_score_manual(
   p_token TEXT,
   p_group_id UUID,
@@ -3274,6 +3509,7 @@ GRANT EXECUTE ON FUNCTION public.ls_request_score_edit(TEXT, UUID, TEXT) TO anon
 GRANT EXECUTE ON FUNCTION public.ls_respond_score_request(TEXT, UUID, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_award_placement(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_award_batch_placements(TEXT, UUID, UUID, JSONB) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ls_award_batch_times(TEXT, UUID, UUID, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_set_score_manual(TEXT, UUID, UUID, UUID, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_toggle_reaction(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ls_add_comment(TEXT, UUID, TEXT, UUID, TEXT) TO anon, authenticated;
@@ -3291,6 +3527,7 @@ BEGIN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.games; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.groups; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.scores; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.game_time_entries; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.daily_sweep_bonuses; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_reactions; EXCEPTION WHEN duplicate_object THEN NULL; END;
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.score_comments; EXCEPTION WHEN duplicate_object THEN NULL; END;

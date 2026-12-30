@@ -44,6 +44,7 @@ import { ScoreInteractionsModal } from './components/ScoreInteractionsModal';
 import { SeasonRaceChart } from './components/SeasonRaceChart';
 import { SeasonWrappedModal } from './components/SeasonWrappedModal';
 import { SharePodiumModal } from './components/SharePodiumModal';
+import { SpeedStatsCard } from './components/SpeedStatsCard';
 import { RightPanel } from './components/RightPanel';
 import {
   AddGameModal,
@@ -72,6 +73,7 @@ import { getRepository } from './repositories';
 import type {
   CreateGameInput,
   DailyPlacementInput,
+  DailyTimeEntryInput,
   Game,
   Group,
   GroupInvitation,
@@ -204,7 +206,9 @@ function AppInner() {
     [seasons, selectedSeason, currentSeasonObj]
   );
 
-  const isPastSeason = selectedSeason < currentSeasonNumber;
+  const isPastSeason =
+    selectedSeason !== currentSeasonNumber ||
+    displayedSeasonObj?.status === 'completed';
 
   const seasonDeadlineBanner = useMemo(() => {
     const target = displayedSeasonObj;
@@ -585,6 +589,20 @@ function AppInner() {
     await refreshSnapshot();
     showToast(
       tr('Classifica di giornata registrata!', 'Daily standings recorded!')
+    );
+  };
+
+  const handleAwardBatchTimes = async (entries: DailyTimeEntryInput[]) => {
+    if (!token || !activeGroupId || activeView === 'overall' || isPastSeason) {
+      return;
+    }
+    await repo.awardBatchTimes(token, activeGroupId, activeView, entries);
+    await refreshSnapshot();
+    showToast(
+      tr(
+        'Tempi registrati e punteggi calcolati automaticamente!',
+        'Times saved and scores calculated automatically!'
+      )
     );
   };
 
@@ -1029,6 +1047,7 @@ function AppInner() {
       bonusScores: snapshot?.bonusScores ?? [],
       dailySnapshots: snapshot?.dailySnapshots ?? [],
       dailyBonusDates: snapshot?.dailyBonusDates ?? [],
+      timeEntries: snapshot?.timeEntries ?? [],
       messages: snapshot?.messages ?? [],
       season: displayedSeasonObj,
       activeView,
@@ -1041,6 +1060,7 @@ function AppInner() {
       snapshot?.bonusScores,
       snapshot?.dailySnapshots,
       snapshot?.dailyBonusDates,
+      snapshot?.timeEntries,
       snapshot?.messages,
       displayedSeasonObj,
       activeView,
@@ -1977,11 +1997,15 @@ function AppInner() {
                           activeGame={activeGame}
                           currentUser={currentUser}
                           groupAdminIds={activeGroup.adminIds}
+                          seasonNumber={selectedSeason}
+                          isPastSeason={isPastSeason}
                           canEditScores={canEditActiveGroupScores}
                           reactions={snapshot?.reactions ?? []}
                           comments={snapshot?.comments ?? []}
+                          timeEntries={snapshot?.timeEntries ?? []}
                           onAwardPlacement={handleAwardPlacement}
                           onAwardBatchPlacements={handleAwardBatchPlacements}
+                          onAwardBatchTimes={handleAwardBatchTimes}
                           onManualScore={handleManualScore}
                           onToggleReaction={handleToggleReaction}
                           onOpenInteractions={(row) =>
@@ -1990,6 +2014,14 @@ function AppInner() {
                           onOpenPlayerMedals={(row) =>
                             setMedalsTargetUserId(row.user.id)
                           }
+                        />
+
+                        <SpeedStatsCard
+                          members={activeGroup.members}
+                          games={games}
+                          timeEntries={snapshot?.timeEntries ?? []}
+                          activeGame={activeGame}
+                          seasonNumber={selectedSeason}
                         />
                       </>
                     )}
@@ -2028,6 +2060,9 @@ function AppInner() {
                 currentUser={currentUser}
                 groups={groups}
                 activeGroup={activeGroup}
+                seasons={seasons}
+                selectedSeason={selectedSeason}
+                currentSeasonNumber={currentSeasonNumber}
                 isPastSeason={isPastSeason}
                 messages={snapshot?.messages ?? []}
                 scoreGrants={snapshot?.scoreGrants ?? []}

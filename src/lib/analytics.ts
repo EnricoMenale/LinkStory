@@ -1,11 +1,12 @@
 import { getDisplayName } from './constants';
-import { getPlayableMembers } from './scoring';
+import { formatDurationSeconds, getPlayableMembers } from './scoring';
 import type {
   BonusScoreEntry,
   ChatMessage,
   DailyBonusDateEntry,
   DailyScoreSnapshotEntry,
   Game,
+  GameTimeEntry,
   LeaderboardRow,
   ScoreEntry,
   Season,
@@ -91,6 +92,8 @@ export interface BuildTimelineParams {
   bonusScores?: BonusScoreEntry[];
   dailySnapshots?: DailyScoreSnapshotEntry[];
   dailyBonusDates?: DailyBonusDateEntry[];
+  /** Tempi registrati (attivi dalla Stagione 2 in poi) */
+  timeEntries?: GameTimeEntry[];
   /** Messaggi/log attività (usati per ricostruire automaticamente tutto lo storico della Stagione 1) */
   messages?: ChatMessage[];
   season?: Season | null;
@@ -1278,14 +1281,333 @@ export function computePlayerPersonalRecords(
     });
   }
 
+  // 4) Record di velocità e tempi medi personali (dalla Stagione 2 in poi)
+  const myTimes = (params.timeEntries ?? []).filter(
+    (t) => t.userId === targetUser.id && t.timeSeconds > 0
+  );
+  if (myTimes.length > 0) {
+    const gameById = new Map(params.games.map((g) => [g.id, g]));
+    const fastest = [...myTimes].sort(
+      (a, b) =>
+        a.timeSeconds - b.timeSeconds || a.puzzleDay.localeCompare(b.puzzleDay)
+    )[0];
+    const fastestGame = gameById.get(fastest.gameId);
+    const overallAvg = Math.round(
+      myTimes.reduce((acc, t) => acc + t.timeSeconds, 0) / myTimes.length
+    );
+
+    if (fastestGame) {
+      records.push({
+        id: 'speed-personal-best-overall',
+        textIt: `Miglior tempo assoluto di ${fullName}: ${formatDurationSeconds(
+          fastest.timeSeconds
+        )} a ${fastestGame.name} (${formatDayFull(fastest.puzzleDay, 'it')})`,
+        textEn: `${fullName}'s fastest solve overall: ${formatDurationSeconds(
+          fastest.timeSeconds
+        )} in ${fastestGame.name} (${formatDayFull(fastest.puzzleDay, 'en')})`,
+        highlightIt: `⚡ ${formatDurationSeconds(fastest.timeSeconds)}`,
+        highlightEn: `⚡ ${formatDurationSeconds(fastest.timeSeconds)}`,
+      });
+    }
+
+    records.push({
+      id: 'speed-personal-avg-overall',
+      textIt: `Tempo medio di ${fullName} su ${myTimes.length} ${
+        myTimes.length === 1 ? 'partita cronometrata' : 'partite cronometrate'
+      }: ${formatDurationSeconds(overallAvg)}`,
+      textEn: `${fullName}'s average solve time across ${myTimes.length} timed ${
+        myTimes.length === 1 ? 'game' : 'games'
+      }: ${formatDurationSeconds(overallAvg)}`,
+      highlightIt: `Media ${formatDurationSeconds(overallAvg)}`,
+      highlightEn: `Avg ${formatDurationSeconds(overallAvg)}`,
+    });
+
+    for (const game of params.games) {
+      const gTimes = myTimes.filter((t) => t.gameId === game.id);
+      if (gTimes.length === 0) continue;
+      const gBest = Math.min(...gTimes.map((t) => t.timeSeconds));
+      const gAvg = Math.round(
+        gTimes.reduce((acc, t) => acc + t.timeSeconds, 0) / gTimes.length
+      );
+      records.push({
+        id: `speed-game-${game.slug}`,
+        textIt: `${game.name}: miglior tempo ${formatDurationSeconds(
+          gBest
+        )} · media ${formatDurationSeconds(gAvg)} (${gTimes.length} ${
+          gTimes.length === 1 ? 'giorno' : 'giorni'
+        })`,
+        textEn: `${game.name}: best time ${formatDurationSeconds(
+          gBest
+        )} · avg ${formatDurationSeconds(gAvg)} (${gTimes.length} ${
+          gTimes.length === 1 ? 'day' : 'days'
+        })`,
+        highlightIt: `⏱ ${formatDurationSeconds(gBest)} · ${game.name}`,
+        highlightEn: `⏱ ${formatDurationSeconds(gBest)} · ${game.name}`,
+      });
+    }
+  }
+
   return records;
+}
+
+/* ============================================================================
+ * STATISTICHE DI VELOCITÀ, RECORD E MEDIE TEMPI (STAGIONE 2+)
+ * ========================================================================== */
+export interface SpeedRecordEntry {
+  gameId: string;
+  gameName: string;
+  gameSlug: string;
+  userId: string;
+  fullName: string;
+  timeSeconds: number;
+  puzzleDay: string;
+}
+
+export interface PlayerGameSpeedStat {
+  user: User;
+  fullName: string;
+  count: number;
+  avgSeconds: number;
+  bestSeconds: number;
+  bestDay: string;
+  worstSeconds: number;
+}
+
+export interface GameSpeedSummary {
+  game: Game;
+  entriesCount: number;
+  groupAvgSeconds: number;
+  record: SpeedRecordEntry | null;
+  playerStats: PlayerGameSpeedStat[];
+}
+
+export interface PlayerSpeedSummary {
+  user: User;
+  fullName: string;
+  entriesCount: number;
+  avgTimeSeconds: number;
+  bestTimeSeconds: number;
+  bestGameName: string;
+  bestPuzzleDay: string;
+  worstTimeSeconds: number;
+  perGame: Record<
+    string,
+    {
+      count: number;
+      avgSeconds: number;
+      bestSeconds: number;
+      bestDay: string;
+    }
+  >;
+}
+
+export interface GroupSpeedStats {
+  totalEntries: number;
+  groupAvgSeconds: number | null;
+  fastestOverall: SpeedRecordEntry | null;
+  gameSummaries: GameSpeedSummary[];
+  playerSummaries: PlayerSpeedSummary[];
+}
+
+export function computeSpeedStats(
+  members: User[],
+  games: Game[],
+  timeEntries: GameTimeEntry[] = []
+): GroupSpeedStats {
+  const playable = getPlayableMembers(members);
+  const userById = new Map(playable.map((u) => [u.id, u]));
+  const gameById = new Map(games.map((g) => [g.id, g]));
+
+  const valid = timeEntries.filter(
+    (t) =>
+      t.timeSeconds > 0 && userById.has(t.userId) && gameById.has(t.gameId)
+  );
+
+  if (valid.length === 0) {
+    return {
+      totalEntries: 0,
+      groupAvgSeconds: null,
+      fastestOverall: null,
+      gameSummaries: games.map((game) => ({
+        game,
+        entriesCount: 0,
+        groupAvgSeconds: 0,
+        record: null,
+        playerStats: [],
+      })),
+      playerSummaries: [],
+    };
+  }
+
+  const groupAvgSeconds = Math.round(
+    valid.reduce((acc, t) => acc + t.timeSeconds, 0) / valid.length
+  );
+
+  const sortedFastest = [...valid].sort(
+    (a, b) =>
+      a.timeSeconds - b.timeSeconds || a.puzzleDay.localeCompare(b.puzzleDay)
+  );
+  const topFastest = sortedFastest[0];
+  const topFastestUser = userById.get(topFastest.userId)!;
+  const topFastestGame = gameById.get(topFastest.gameId)!;
+  const fastestOverall: SpeedRecordEntry = {
+    gameId: topFastestGame.id,
+    gameName: topFastestGame.name,
+    gameSlug: topFastestGame.slug,
+    userId: topFastestUser.id,
+    fullName: getDisplayName(topFastestUser),
+    timeSeconds: topFastest.timeSeconds,
+    puzzleDay: topFastest.puzzleDay,
+  };
+
+  const gameSummaries: GameSpeedSummary[] = games.map((game) => {
+    const gEntries = valid.filter((t) => t.gameId === game.id);
+    if (gEntries.length === 0) {
+      return {
+        game,
+        entriesCount: 0,
+        groupAvgSeconds: 0,
+        record: null,
+        playerStats: [],
+      };
+    }
+
+    const gAvg = Math.round(
+      gEntries.reduce((acc, t) => acc + t.timeSeconds, 0) / gEntries.length
+    );
+
+    const bestEntry = [...gEntries].sort(
+      (a, b) =>
+        a.timeSeconds - b.timeSeconds || a.puzzleDay.localeCompare(b.puzzleDay)
+    )[0];
+    const bestUser = userById.get(bestEntry.userId)!;
+
+    const record: SpeedRecordEntry = {
+      gameId: game.id,
+      gameName: game.name,
+      gameSlug: game.slug,
+      userId: bestUser.id,
+      fullName: getDisplayName(bestUser),
+      timeSeconds: bestEntry.timeSeconds,
+      puzzleDay: bestEntry.puzzleDay,
+    };
+
+    const byPlayer = new Map<string, GameTimeEntry[]>();
+    for (const e of gEntries) {
+      const list = byPlayer.get(e.userId) ?? [];
+      list.push(e);
+      byPlayer.set(e.userId, list);
+    }
+
+    const playerStats: PlayerGameSpeedStat[] = Array.from(byPlayer.entries())
+      .map(([uid, list]) => {
+        const user = userById.get(uid)!;
+        const sorted = [...list].sort(
+          (a, b) =>
+            a.timeSeconds - b.timeSeconds ||
+            a.puzzleDay.localeCompare(b.puzzleDay)
+        );
+        const sum = list.reduce((acc, x) => acc + x.timeSeconds, 0);
+        return {
+          user,
+          fullName: getDisplayName(user),
+          count: list.length,
+          avgSeconds: Math.round(sum / list.length),
+          bestSeconds: sorted[0].timeSeconds,
+          bestDay: sorted[0].puzzleDay,
+          worstSeconds: sorted[sorted.length - 1].timeSeconds,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.avgSeconds - b.avgSeconds ||
+          a.bestSeconds - b.bestSeconds ||
+          a.fullName.localeCompare(b.fullName, 'it', { sensitivity: 'base' })
+      );
+
+    return {
+      game,
+      entriesCount: gEntries.length,
+      groupAvgSeconds: gAvg,
+      record,
+      playerStats,
+    };
+  });
+
+  const playerSummaries: PlayerSpeedSummary[] = [];
+  for (const user of playable) {
+    const uEntries = valid.filter((t) => t.userId === user.id);
+    if (uEntries.length === 0) continue;
+
+    const sorted = [...uEntries].sort(
+      (a, b) =>
+        a.timeSeconds - b.timeSeconds || a.puzzleDay.localeCompare(b.puzzleDay)
+    );
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
+    const bestGame = gameById.get(best.gameId)!;
+    const avg = Math.round(
+      uEntries.reduce((acc, x) => acc + x.timeSeconds, 0) / uEntries.length
+    );
+
+    const perGame: PlayerSpeedSummary['perGame'] = {};
+    for (const g of games) {
+      const gList = uEntries.filter((e) => e.gameId === g.id);
+      if (gList.length === 0) continue;
+      const gSorted = [...gList].sort(
+        (a, b) =>
+          a.timeSeconds - b.timeSeconds ||
+          a.puzzleDay.localeCompare(b.puzzleDay)
+      );
+      perGame[g.id] = {
+        count: gList.length,
+        avgSeconds: Math.round(
+          gList.reduce((acc, x) => acc + x.timeSeconds, 0) / gList.length
+        ),
+        bestSeconds: gSorted[0].timeSeconds,
+        bestDay: gSorted[0].puzzleDay,
+      };
+    }
+
+    playerSummaries.push({
+      user,
+      fullName: getDisplayName(user),
+      entriesCount: uEntries.length,
+      avgTimeSeconds: avg,
+      bestTimeSeconds: best.timeSeconds,
+      bestGameName: bestGame.name,
+      bestPuzzleDay: best.puzzleDay,
+      worstTimeSeconds: worst.timeSeconds,
+      perGame,
+    });
+  }
+
+  playerSummaries.sort(
+    (a, b) =>
+      a.avgTimeSeconds - b.avgTimeSeconds ||
+      a.bestTimeSeconds - b.bestTimeSeconds ||
+      a.fullName.localeCompare(b.fullName, 'it', { sensitivity: 'base' })
+  );
+
+  return {
+    totalEntries: valid.length,
+    groupAvgSeconds,
+    fastestOverall,
+    gameSummaries,
+    playerSummaries,
+  };
 }
 
 /* ============================================================================
  * SEASON WRAPPED AUTOMATICO (Stile Spotify Wrapped + Premi Ironici sui Dati)
  * ========================================================================== */
 export interface WrappedIronicAward {
-  id: 'consistency' | 'comeback' | 'balanced_day' | 'eternal_second';
+  id:
+    | 'consistency'
+    | 'comeback'
+    | 'balanced_day'
+    | 'eternal_second'
+    | 'speed_demon';
   badgeTitleIt: string;
   badgeTitleEn: string;
   winnerLabel: string;
@@ -1581,6 +1903,28 @@ export function computeSeasonWrapped(
         'Fotofinish al centesimo di secondo: nemmeno il VAR riusciva a separarli.',
       quipEn:
         'Photo finish down to the millisecond: even VAR couldn’t separate them.',
+    });
+  }
+
+  // Premio speciale Fulmine della Stagione (quando ci sono tempi cronometrati dalla Stagione 2+)
+  const speedStats = computeSpeedStats(members, games, params.timeEntries ?? []);
+  if (speedStats.fastestOverall) {
+    const f = speedStats.fastestOverall;
+    ironicAwards.push({
+      id: 'speed_demon',
+      badgeTitleIt: 'Fulmine della Stagione',
+      badgeTitleEn: 'Season Speed Demon',
+      winnerLabel: f.fullName,
+      statIt: `Tempo record ${formatDurationSeconds(f.timeSeconds)} a ${
+        f.gameName
+      } (${formatDayFull(f.puzzleDay, 'it')})`,
+      statEn: `Record time ${formatDurationSeconds(f.timeSeconds)} in ${
+        f.gameName
+      } (${formatDayFull(f.puzzleDay, 'en')})`,
+      quipIt:
+        'Ha chiuso il puzzle prima ancora che gli altri finissero di leggere le regole.',
+      quipEn:
+        'Solved the puzzle before everyone else even finished reading the rules.',
     });
   }
 
