@@ -17,7 +17,7 @@ interface HeadToHeadViewProps {
   currentUser: User;
   timelineParams: BuildTimelineParams;
   daysFirstOverall: Record<string, number>;
-  reigningChampionIds?: Set<string>;
+  reigningPodiumByUserId?: Map<string, 1 | 2 | 3>;
   reigningSeasonNumber?: number;
 }
 
@@ -25,7 +25,7 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
   currentUser,
   timelineParams,
   daysFirstOverall,
-  reigningChampionIds,
+  reigningPodiumByUserId,
   reigningSeasonNumber,
 }) => {
   const { lang, tr } = usePreferences();
@@ -189,8 +189,11 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
           </div>
           <p className="mt-1 inline-flex items-center gap-1 text-sm font-extrabold text-queens-ink">
             <span>{comparison.nameA}</span>
-            {reigningChampionIds?.has(userA.id) && (
-              <ReigningChampionStar seasonNumber={reigningSeasonNumber} />
+            {reigningPodiumByUserId?.get(userA.id) && (
+              <ReigningChampionStar
+                place={reigningPodiumByUserId.get(userA.id)}
+                seasonNumber={reigningSeasonNumber}
+              />
             )}
           </p>
           <span className="mt-1 inline-block rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
@@ -219,8 +222,11 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
           </div>
           <p className="mt-1 inline-flex items-center gap-1 text-sm font-extrabold text-queens-ink">
             <span>{comparison.nameB}</span>
-            {reigningChampionIds?.has(userB.id) && (
-              <ReigningChampionStar seasonNumber={reigningSeasonNumber} />
+            {reigningPodiumByUserId?.get(userB.id) && (
+              <ReigningChampionStar
+                place={reigningPodiumByUserId.get(userB.id)}
+                seasonNumber={reigningSeasonNumber}
+              />
             )}
           </p>
           <span className="mt-1 inline-block rounded-full bg-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">

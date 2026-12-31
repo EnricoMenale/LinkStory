@@ -16,7 +16,7 @@ interface SpeedStatsCardProps {
   timeEntries: GameTimeEntry[];
   activeGame: Game | null;
   seasonNumber: number;
-  reigningChampionIds?: Set<string>;
+  reigningPodiumByUserId?: Map<string, 1 | 2 | 3>;
   reigningSeasonNumber?: number;
 }
 
@@ -26,7 +26,7 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
   timeEntries,
   activeGame,
   seasonNumber,
-  reigningChampionIds,
+  reigningPodiumByUserId,
   reigningSeasonNumber,
 }) => {
   const { lang, tr } = usePreferences();
@@ -170,8 +170,9 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 truncate font-bold text-queens-ink">
                       <span className="truncate">{ps.fullName}</span>
-                      {reigningChampionIds?.has(ps.user.id) && (
+                      {reigningPodiumByUserId?.get(ps.user.id) && (
                         <ReigningChampionStar
+                          place={reigningPodiumByUserId.get(ps.user.id)}
                           seasonNumber={reigningSeasonNumber}
                           className="h-3 w-3"
                         />
@@ -304,8 +305,9 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
                     <div className="min-w-0">
                       <p className="inline-flex items-center gap-1 truncate font-bold text-queens-ink">
                         <span className="truncate">{p.fullName}</span>
-                        {reigningChampionIds?.has(p.user.id) && (
+                        {reigningPodiumByUserId?.get(p.user.id) && (
                           <ReigningChampionStar
+                            place={reigningPodiumByUserId.get(p.user.id)}
                             seasonNumber={reigningSeasonNumber}
                             className="h-3 w-3"
                           />

@@ -953,24 +953,23 @@ function AppInner() {
     [currentUser, activeGroup]
   );
 
-  // Campione/i in carica: vincitore/i del 1° posto Classifica Generale della stagione precedente
+  // Podio in carica: 1° (Oro), 2° (Argento), 3° (Bronzo) Classifica Generale della stagione precedente
   const reigningSeasonNumber = currentSeasonNumber > 1 ? currentSeasonNumber - 1 : 0;
-  const reigningChampionIds = useMemo(() => {
-    const set = new Set<string>();
-    if (reigningSeasonNumber < 1 || !snapshot?.playerMedals) return set;
+  const reigningPodiumByUserId = useMemo(() => {
+    const map = new Map<string, 1 | 2 | 3>();
+    if (reigningSeasonNumber < 1 || !snapshot?.playerMedals) return map;
     for (const [uid, medals] of Object.entries(snapshot.playerMedals)) {
-      if (
-        medals.some(
-          (m) =>
-            m.kind === 'overall' &&
-            m.place === 1 &&
-            m.seasonNumber === reigningSeasonNumber
-        )
-      ) {
-        set.add(uid);
+      const overallMedal = medals.find(
+        (m) =>
+          m.kind === 'overall' &&
+          (m.place === 1 || m.place === 2 || m.place === 3) &&
+          m.seasonNumber === reigningSeasonNumber
+      );
+      if (overallMedal) {
+        map.set(uid, overallMedal.place);
       }
     }
-    return set;
+    return map;
   }, [reigningSeasonNumber, snapshot?.playerMedals]);
 
   const myActiveScoreGrant = useMemo(() => {
@@ -1257,7 +1256,7 @@ function AppInner() {
           seasons={seasons}
           selectedSeason={selectedSeason}
           currentSeasonNumber={currentSeasonNumber}
-          isCurrentUserReigningChampion={reigningChampionIds.has(currentUser.id)}
+          currentUserReigningPlace={reigningPodiumByUserId.get(currentUser.id)}
           pendingInvitationsCount={myInvitations.length}
           onSelectSeason={setSelectedSeason}
           onEndSeasonClick={handleEndSeasonClick}
@@ -1997,7 +1996,7 @@ function AppInner() {
                         daysFirstOverall={
                           snapshot?.daysFirstByScope?.overall ?? {}
                         }
-                        reigningChampionIds={reigningChampionIds}
+                        reigningPodiumByUserId={reigningPodiumByUserId}
                         reigningSeasonNumber={reigningSeasonNumber}
                       />
                     ) : (
@@ -2012,7 +2011,7 @@ function AppInner() {
                         <Podium
                           rows={leaderboardRows}
                           accentColor={activeGame?.accentColor}
-                          reigningChampionIds={reigningChampionIds}
+                          reigningPodiumByUserId={reigningPodiumByUserId}
                           reigningSeasonNumber={reigningSeasonNumber}
                         />
 
@@ -2030,7 +2029,7 @@ function AppInner() {
                           activeGame={activeGame}
                           currentUser={currentUser}
                           groupAdminIds={activeGroup.adminIds}
-                          reigningChampionIds={reigningChampionIds}
+                          reigningPodiumByUserId={reigningPodiumByUserId}
                           reigningSeasonNumber={reigningSeasonNumber}
                           seasonNumber={selectedSeason}
                           isPastSeason={isPastSeason}
@@ -2057,7 +2056,7 @@ function AppInner() {
                           timeEntries={snapshot?.timeEntries ?? []}
                           activeGame={activeGame}
                           seasonNumber={selectedSeason}
-                          reigningChampionIds={reigningChampionIds}
+                          reigningPodiumByUserId={reigningPodiumByUserId}
                           reigningSeasonNumber={reigningSeasonNumber}
                         />
                       </>
@@ -2100,7 +2099,7 @@ function AppInner() {
                 seasons={seasons}
                 selectedSeason={selectedSeason}
                 currentSeasonNumber={currentSeasonNumber}
-                reigningChampionIds={reigningChampionIds}
+                reigningPodiumByUserId={reigningPodiumByUserId}
                 isPastSeason={isPastSeason}
                 messages={snapshot?.messages ?? []}
                 scoreGrants={snapshot?.scoreGrants ?? []}

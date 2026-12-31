@@ -3,13 +3,16 @@ import { Star } from 'lucide-react';
 import { usePreferences } from '../lib/preferences';
 
 interface ReigningChampionStarProps {
+  /** 1 = Oro (Campione in carica), 2 = Argento (2° classificato), 3 = Bronzo (3° classificato) */
+  place?: 1 | 2 | 3;
   seasonNumber?: number;
   className?: string;
-  /** Se true (es. su Podio e Classifiche), cliccando sulla stella appare una nuvoletta "Campione in carica" */
+  /** Se true (es. su Podio e Classifiche), cliccando sulla stella appare una nuvoletta */
   interactive?: boolean;
 }
 
 export const ReigningChampionStar: React.FC<ReigningChampionStarProps> = ({
+  place = 1,
   seasonNumber,
   className = 'h-3.5 w-3.5',
   interactive = false,
@@ -18,13 +21,43 @@ export const ReigningChampionStar: React.FC<ReigningChampionStarProps> = ({
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLSpanElement | null>(null);
 
-  const shortLabel = tr('Campione in carica', 'Reigning Champion');
+  const shortLabel =
+    place === 1
+      ? tr('Campione in carica', 'Reigning Champion')
+      : place === 2
+      ? tr('2° stagione precedente', '2nd last season')
+      : tr('3° stagione precedente', '3rd last season');
+
   const fullLabel = seasonNumber
-    ? tr(
-        `Campione in carica (Stagione ${seasonNumber})`,
-        `Reigning Champion (Season ${seasonNumber})`
-      )
+    ? place === 1
+      ? tr(
+          `Campione in carica (Stagione ${seasonNumber})`,
+          `Reigning Champion (Season ${seasonNumber})`
+        )
+      : place === 2
+      ? tr(
+          `2° classificato (Stagione ${seasonNumber})`,
+          `2nd place (Season ${seasonNumber})`
+        )
+      : tr(
+          `3° classificato (Stagione ${seasonNumber})`,
+          `3rd place (Season ${seasonNumber})`
+        )
     : shortLabel;
+
+  const starColorClass =
+    place === 1
+      ? 'fill-amber-400 text-amber-500 dark:fill-amber-300 dark:text-amber-400'
+      : place === 2
+      ? 'fill-slate-300 text-slate-500 dark:fill-slate-300 dark:text-slate-400'
+      : 'fill-orange-400 text-amber-800 dark:fill-orange-400 dark:text-orange-300';
+
+  const ringColorClass =
+    place === 1
+      ? 'focus:ring-amber-300'
+      : place === 2
+      ? 'focus:ring-slate-300'
+      : 'focus:ring-orange-300';
 
   useEffect(() => {
     if (!open) return;
@@ -52,11 +85,9 @@ export const ReigningChampionStar: React.FC<ReigningChampionStarProps> = ({
       <span
         title={fullLabel}
         aria-label={fullLabel}
-        className="inline-flex shrink-0 items-center text-amber-500 dark:text-amber-400"
+        className="inline-flex shrink-0 items-center"
       >
-        <Star
-          className={`${className} fill-amber-400 text-amber-500 dark:fill-amber-300 dark:text-amber-400`}
-        />
+        <Star className={`${className} ${starColorClass}`} />
       </span>
     );
   }
@@ -72,11 +103,9 @@ export const ReigningChampionStar: React.FC<ReigningChampionStarProps> = ({
         title={fullLabel}
         aria-label={fullLabel}
         aria-expanded={open}
-        className="inline-flex items-center justify-center rounded-full p-0.5 text-amber-500 transition hover:scale-110 focus:outline-none focus:ring-2 focus:ring-amber-300 dark:text-amber-400"
+        className={`inline-flex items-center justify-center rounded-full p-0.5 transition hover:scale-110 focus:outline-none focus:ring-2 ${ringColorClass}`}
       >
-        <Star
-          className={`${className} fill-amber-400 text-amber-500 dark:fill-amber-300 dark:text-amber-400`}
-        />
+        <Star className={`${className} ${starColorClass}`} />
       </button>
 
       {open && (

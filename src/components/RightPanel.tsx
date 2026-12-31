@@ -83,7 +83,7 @@ interface RightPanelProps {
   seasons?: Season[];
   selectedSeason?: number;
   currentSeasonNumber?: number;
-  reigningChampionIds?: Set<string>;
+  reigningPodiumByUserId?: Map<string, 1 | 2 | 3>;
   isPastSeason?: boolean;
   messages: ChatMessage[];
   scoreGrants: ScoreEditGrant[];
@@ -141,7 +141,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   seasons = [],
   selectedSeason = 1,
   currentSeasonNumber = 1,
-  reigningChampionIds,
+  reigningPodiumByUserId,
   isPastSeason = false,
   messages,
   scoreGrants,
@@ -1004,8 +1004,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <span className="inline-flex items-center gap-1 font-bold text-queens-lavenderDeep">
                         <KeyRound className="h-3 w-3" />
                         <span>{authorHandle}</span>
-                        {reigningChampionIds?.has(msg.userId) && (
+                        {reigningPodiumByUserId?.get(msg.userId) && (
                           <ReigningChampionStar
+                            place={reigningPodiumByUserId.get(msg.userId)}
                             seasonNumber={currentSeasonNumber - 1}
                             className="h-3 w-3"
                           />
@@ -1140,8 +1141,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     <div className="mb-0.5 flex items-center justify-between gap-2.5 text-[10px]">
                       <span className="inline-flex items-center gap-1 font-bold text-queens-skyDeep">
                         <span>{authorHandle}</span>
-                        {reigningChampionIds?.has(msg.userId) && (
+                        {reigningPodiumByUserId?.get(msg.userId) && (
                           <ReigningChampionStar
+                            place={reigningPodiumByUserId.get(msg.userId)}
                             seasonNumber={currentSeasonNumber - 1}
                             className="h-3 w-3"
                           />

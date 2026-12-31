@@ -15,7 +15,7 @@ interface HeaderProps {
   seasons: Season[];
   selectedSeason: number;
   currentSeasonNumber: number;
-  isCurrentUserReigningChampion?: boolean;
+  currentUserReigningPlace?: 1 | 2 | 3;
   pendingInvitationsCount: number;
   onSelectSeason: (seasonNumber: number) => void;
   onEndSeasonClick: () => void;
@@ -33,7 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   seasons,
   selectedSeason,
   currentSeasonNumber,
-  isCurrentUserReigningChampion = false,
+  currentUserReigningPlace,
   pendingInvitationsCount,
   onSelectSeason,
   onEndSeasonClick,
@@ -183,8 +183,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="max-w-[110px] sm:max-w-[150px] truncate">
                   {getDisplayName(currentUser)}
                 </span>
-                {isCurrentUserReigningChampion && (
-                  <ReigningChampionStar seasonNumber={currentSeasonNumber - 1} />
+                {currentUserReigningPlace && (
+                  <ReigningChampionStar
+                    place={currentUserReigningPlace}
+                    seasonNumber={currentSeasonNumber - 1}
+                  />
                 )}
                 <Pencil className="h-3 w-3 shrink-0 text-queens-muted" />
               </button>

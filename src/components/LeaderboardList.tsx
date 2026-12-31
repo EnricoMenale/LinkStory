@@ -41,7 +41,7 @@ interface LeaderboardListProps {
   activeGame: Game | null; // null = Classifica Generale
   currentUser: User;
   groupAdminIds?: string[];
-  reigningChampionIds?: Set<string>;
+  reigningPodiumByUserId?: Map<string, 1 | 2 | 3>;
   reigningSeasonNumber?: number;
   seasonNumber?: number;
   isPastSeason?: boolean;
@@ -63,7 +63,7 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   activeGame,
   currentUser,
   groupAdminIds,
-  reigningChampionIds,
+  reigningPodiumByUserId,
   reigningSeasonNumber,
   seasonNumber = 1,
   isPastSeason = false,
@@ -726,8 +726,9 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     <span className="truncate text-sm font-bold text-queens-ink">
                       {row.fullName}
                     </span>
-                    {reigningChampionIds?.has(row.user.id) && (
+                    {reigningPodiumByUserId?.get(row.user.id) && (
                       <ReigningChampionStar
+                        place={reigningPodiumByUserId.get(row.user.id)}
                         seasonNumber={reigningSeasonNumber}
                         interactive
                       />

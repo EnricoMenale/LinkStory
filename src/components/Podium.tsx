@@ -8,7 +8,7 @@ import type { LeaderboardRow } from '../types/models';
 interface PodiumProps {
   rows: LeaderboardRow[];
   accentColor?: string;
-  reigningChampionIds?: Set<string>;
+  reigningPodiumByUserId?: Map<string, 1 | 2 | 3>;
   reigningSeasonNumber?: number;
 }
 
@@ -26,7 +26,7 @@ interface PodiumSlot {
 
 export const Podium: React.FC<PodiumProps> = ({
   rows,
-  reigningChampionIds,
+  reigningPodiumByUserId,
   reigningSeasonNumber,
 }) => {
   const { tr } = usePreferences();
@@ -137,8 +137,9 @@ export const Podium: React.FC<PodiumProps> = ({
                     title={p.fullName}
                   >
                     <span className="truncate">{p.fullName}</span>
-                    {reigningChampionIds?.has(p.user.id) && (
+                    {reigningPodiumByUserId?.get(p.user.id) && (
                       <ReigningChampionStar
+                        place={reigningPodiumByUserId.get(p.user.id)}
                         seasonNumber={reigningSeasonNumber}
                         interactive
                       />
