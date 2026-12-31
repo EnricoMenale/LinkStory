@@ -1010,6 +1010,8 @@ function AppInner() {
       scores: snapshot?.scores ?? [],
       bonusScores: snapshot?.bonusScores ?? [],
       daysFirstByUserId: snapshot?.daysFirstByScope?.[activeView] ?? {},
+      dailySnapshots: snapshot?.dailySnapshots ?? [],
+      dailyBonusDates: snapshot?.dailyBonusDates ?? [],
       activeView,
       selectedGameIds,
     });
@@ -1019,6 +1021,8 @@ function AppInner() {
     snapshot?.scores,
     snapshot?.bonusScores,
     snapshot?.daysFirstByScope,
+    snapshot?.dailySnapshots,
+    snapshot?.dailyBonusDates,
     activeView,
     selectedGameIds,
   ]);
@@ -1049,6 +1053,8 @@ function AppInner() {
       scores: snapshot?.scores ?? [],
       bonusScores: snapshot?.bonusScores ?? [],
       daysFirstByUserId: snapshot?.daysFirstByScope?.overall ?? {},
+      dailySnapshots: snapshot?.dailySnapshots ?? [],
+      dailyBonusDates: snapshot?.dailyBonusDates ?? [],
       activeView: 'overall',
     });
   }, [
@@ -1057,6 +1063,8 @@ function AppInner() {
     snapshot?.scores,
     snapshot?.bonusScores,
     snapshot?.daysFirstByScope,
+    snapshot?.dailySnapshots,
+    snapshot?.dailyBonusDates,
   ]);
 
   const timelineParams = useMemo(

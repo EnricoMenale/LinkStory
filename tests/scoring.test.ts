@@ -315,4 +315,34 @@ describe('Calcolo Classifiche, Esclusione Admin, Pesi e Toggle Parziali', () => 
     expect(queensSummary?.playerStats[0].avgSeconds).toBe(50);
     expect(queensSummary?.playerStats[0].bestSeconds).toBe(40);
   });
+
+  it('determina il vincitore a pari punti tramite scontri diretti giornalieri (classifica avulsa)', () => {
+    // u1 (Elena) e u2 (Marco) finiscono entrambi a 10 pt su Queens:
+    // Giorno 1: Elena +6, Marco +4 (Elena vince lo scontro diretto)
+    // Giorno 2: Elena +2, Marco +6 (Marco vince lo scontro diretto)
+    // Giorno 3: Elena +2, Marco +0 (Elena vince lo scontro diretto -> 2 a 1 per Elena!)
+    const h2hBoard = computeLeaderboard({
+      members: users,
+      games,
+      scores: [
+        { id: 'h1', groupId: 'g1', gameId: 'game-queens', userId: 'u1', wins: 1, seconds: 0, thirds: 2, points: 10, updatedAt: now },
+        { id: 'h2', groupId: 'g1', gameId: 'game-queens', userId: 'u2', wins: 1, seconds: 1, thirds: 0, points: 10, updatedAt: now },
+      ],
+      dailySnapshots: [
+        { gameId: 'game-queens', userId: 'u1', puzzleDay: '2026-12-01', points: 6 },
+        { gameId: 'game-queens', userId: 'u2', puzzleDay: '2026-12-01', points: 4 },
+        { gameId: 'game-queens', userId: 'u1', puzzleDay: '2026-12-02', points: 8 },
+        { gameId: 'game-queens', userId: 'u2', puzzleDay: '2026-12-02', points: 10 },
+        { gameId: 'game-queens', userId: 'u1', puzzleDay: '2026-12-03', points: 10 },
+      ],
+      activeView: 'game-queens',
+    });
+
+    // Anche se Marco ha più 2° posti, Elena vince gli scontri diretti (2-1) quindi è 1° e Marco è 2°!
+    expect(h2hBoard[0].user.id).toBe('u1');
+    expect(h2hBoard[0].rank).toBe(1);
+    expect(h2hBoard[0].tieBreakReason).toBe('h2h');
+    expect(h2hBoard[1].user.id).toBe('u2');
+    expect(h2hBoard[1].rank).toBe(2);
+  });
 });

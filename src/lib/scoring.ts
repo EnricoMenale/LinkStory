@@ -1,6 +1,8 @@
 import type {
   BonusScoreEntry,
+  DailyBonusDateEntry,
   DailyPlacementInput,
+  DailyScoreSnapshotEntry,
   DailyTimeEntryInput,
   Game,
   LeaderboardRow,
@@ -103,10 +105,124 @@ export interface ComputeLeaderboardParams {
   scores: ScoreEntry[];
   bonusScores?: BonusScoreEntry[];
   daysFirstByUserId?: Record<string, number>;
+  /** Snapshot giornalieri della stagione, usati per risolvere i pari punti tramite scontri diretti */
+  dailySnapshots?: DailyScoreSnapshotEntry[];
+  dailyBonusDates?: DailyBonusDateEntry[];
   /** 'overall' per Classifica Generale, oppure game.id per singolo gioco */
   activeView: 'overall' | string;
   /** Usato solo quando activeView === 'overall' */
   selectedGameIds?: string[];
+}
+
+/**
+ * Calcola le vittorie negli scontri diretti giornalieri (classifica avulsa) tra un gruppo di giocatori a pari punti.
+ * Per ogni giorno presente negli snapshot, calcola i punti guadagnati quel giorno sui giochi inclusi;
+ * per ogni coppia (A, B) nel gruppo a pari punti, se gainA > gainB allora A guadagna 1 vittoria negli scontri diretti.
+ */
+function computeHeadToHeadWinsAmongTied(
+  tiedUserIds: string[],
+  includedGameIds: Set<string>,
+  includeSweepBonuses: boolean,
+  dailySnapshots: DailyScoreSnapshotEntry[],
+  dailyBonusDates: DailyBonusDateEntry[]
+): Map<string, number> {
+  const winsMap = new Map<string, number>();
+  for (const uid of tiedUserIds) {
+    winsMap.set(uid, 0);
+  }
+  if (tiedUserIds.length < 2 || dailySnapshots.length === 0) {
+    return winsMap;
+  }
+
+  const tiedSet = new Set(tiedUserIds);
+  const daysSet = new Set<string>();
+  const snapByUserGameDay = new Map<string, Array<{ day: string; pts: number }>>();
+
+  for (const s of dailySnapshots) {
+    if (!tiedSet.has(s.userId) || !includedGameIds.has(s.gameId)) continue;
+    daysSet.add(s.puzzleDay);
+    const key = `${s.userId}|${s.gameId}`;
+    const arr = snapByUserGameDay.get(key) ?? [];
+    arr.push({ day: s.puzzleDay, pts: Math.max(0, s.points) });
+    snapByUserGameDay.set(key, arr);
+  }
+
+  const bonusByUserDay = new Map<string, number>();
+  if (includeSweepBonuses) {
+    for (const b of dailyBonusDates) {
+      if (!tiedSet.has(b.userId)) continue;
+      daysSet.add(b.puzzleDay);
+      const key = `${b.userId}|${b.puzzleDay}`;
+      bonusByUserDay.set(key, (bonusByUserDay.get(key) ?? 0) + Math.max(0, b.points));
+    }
+  }
+
+  const sortedDays = Array.from(daysSet).sort();
+  if (sortedDays.length === 0) return winsMap;
+
+  for (const arr of snapByUserGameDay.values()) {
+    arr.sort((a, b) => a.day.localeCompare(b.day));
+  }
+
+  // Calcola il delta punti giornaliero per ogni giocatore del gruppo a pari punti
+  const dailyGainByUser = new Map<string, number[]>();
+  const gameIdList = Array.from(includedGameIds);
+
+  for (const uid of tiedUserIds) {
+    const prevCumByGame = new Map<string, number>();
+    const ptrByGame = new Map<string, number>();
+    const gains: number[] = [];
+
+    for (const day of sortedDays) {
+      let dayGain = includeSweepBonuses
+        ? bonusByUserDay.get(`${uid}|${day}`) ?? 0
+        : 0;
+
+      for (const gid of gameIdList) {
+        const arr = snapByUserGameDay.get(`${uid}|${gid}`);
+        if (!arr) continue;
+        let ptr = ptrByGame.get(gid) ?? 0;
+        let latest = prevCumByGame.get(gid) ?? 0;
+        while (ptr < arr.length && arr[ptr].day <= day) {
+          latest = arr[ptr].pts;
+          ptr += 1;
+        }
+        ptrByGame.set(gid, ptr);
+        const prev = prevCumByGame.get(gid) ?? 0;
+        if (latest > prev) {
+          dayGain += latest - prev;
+        }
+        prevCumByGame.set(gid, latest);
+      }
+
+      gains.push(dayGain);
+    }
+
+    dailyGainByUser.set(uid, gains);
+  }
+
+  // Classifica avulsa: confronta ogni coppia (A, B) su tutte le giornate
+  for (let i = 0; i < tiedUserIds.length; i += 1) {
+    for (let j = i + 1; j < tiedUserIds.length; j += 1) {
+      const uidA = tiedUserIds[i];
+      const uidB = tiedUserIds[j];
+      const gainsA = dailyGainByUser.get(uidA) ?? [];
+      const gainsB = dailyGainByUser.get(uidB) ?? [];
+
+      for (let d = 0; d < sortedDays.length; d += 1) {
+        const gA = gainsA[d] ?? 0;
+        const gB = gainsB[d] ?? 0;
+        if (gA === 0 && gB === 0) continue;
+        if (gA > gB) {
+          winsMap.set(uidA, (winsMap.get(uidA) ?? 0) + 1);
+        } else if (gB > gA) {
+          winsMap.set(uidB, (winsMap.get(uidB) ?? 0) + 1);
+        }
+      }
+    }
+  }
+
+  return winsMap;
 }
 
 export function computeLeaderboard({
@@ -115,6 +231,8 @@ export function computeLeaderboard({
   scores,
   bonusScores = [],
   daysFirstByUserId = {},
+  dailySnapshots = [],
+  dailyBonusDates = [],
   activeView,
   selectedGameIds,
 }: ComputeLeaderboardParams): LeaderboardRow[] {
@@ -173,9 +291,43 @@ export function computeLeaderboard({
     };
   });
 
-  // Ordinamento: punti decrescenti, poi primi posti, poi secondi posti, poi terzi posti, poi alfabetico
+  // Raggruppa per punteggio per calcolare gli scontri diretti (classifica avulsa) tra chi è a pari punti
+  const usersByPoints = new Map<number, string[]>();
+  for (const r of rawRows) {
+    if (r.points <= 0) continue;
+    const arr = usersByPoints.get(r.points) ?? [];
+    arr.push(r.user.id);
+    usersByPoints.set(r.points, arr);
+  }
+
+  const h2hWinsByUser = new Map<string, number>();
+  const h2hResolvedPointsSet = new Set<number>();
+
+  for (const [pts, tiedIds] of usersByPoints.entries()) {
+    if (tiedIds.length < 2) continue;
+    const h2h = computeHeadToHeadWinsAmongTied(
+      tiedIds,
+      includedGameIds,
+      includeSweepBonuses,
+      dailySnapshots,
+      dailyBonusDates
+    );
+    const distinctH2h = new Set<number>();
+    for (const [uid, w] of h2h.entries()) {
+      h2hWinsByUser.set(uid, w);
+      distinctH2h.add(w);
+    }
+    if (distinctH2h.size > 1) {
+      h2hResolvedPointsSet.add(pts);
+    }
+  }
+
+  // Ordinamento: punti decrescenti, poi SCONTRI DIRETTI (classifica avulsa), poi 1°/2°/3° posti, poi alfabetico
   rawRows.sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
+    const h2hA = h2hWinsByUser.get(a.user.id) ?? 0;
+    const h2hB = h2hWinsByUser.get(b.user.id) ?? 0;
+    if (h2hB !== h2hA) return h2hB - h2hA;
     if (b.wins !== a.wins) return b.wins - a.wins;
     if (b.seconds !== a.seconds) return b.seconds - a.seconds;
     if (b.thirds !== a.thirds) return b.thirds - a.thirds;
@@ -186,8 +338,39 @@ export function computeLeaderboard({
 
   let currentRank = 1;
   return rawRows.map((row, index) => {
-    if (index > 0 && row.points < rawRows[index - 1].points) {
-      currentRank += 1;
+    let tieBreakReason: 'h2h' | 'podiums' | undefined;
+
+    if (index > 0) {
+      const prev = rawRows[index - 1];
+      const prevH2h = h2hWinsByUser.get(prev.user.id) ?? 0;
+      const currH2h = h2hWinsByUser.get(row.user.id) ?? 0;
+
+      const isStrictlyBehind =
+        row.points < prev.points ||
+        (row.points > 0 &&
+          row.points === prev.points &&
+          (currH2h < prevH2h ||
+            (currH2h === prevH2h &&
+              (row.wins < prev.wins ||
+                (row.wins === prev.wins &&
+                  (row.seconds < prev.seconds ||
+                    (row.seconds === prev.seconds &&
+                      row.thirds < prev.thirds)))))));
+
+      if (isStrictlyBehind) {
+        currentRank += 1;
+      }
+    }
+
+    if (row.points > 0 && h2hResolvedPointsSet.has(row.points)) {
+      const myH2h = h2hWinsByUser.get(row.user.id) ?? 0;
+      const samePtsRows = rawRows.filter((r) => r.points === row.points);
+      const minH2h = Math.min(
+        ...samePtsRows.map((r) => h2hWinsByUser.get(r.user.id) ?? 0)
+      );
+      if (myH2h > minH2h) {
+        tieBreakReason = 'h2h';
+      }
     }
 
     const barWidthPercent =
@@ -202,6 +385,7 @@ export function computeLeaderboard({
       ...row,
       rank: currentRank,
       barWidthPercent,
+      tieBreakReason,
     };
   });
 }

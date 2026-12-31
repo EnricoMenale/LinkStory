@@ -813,6 +813,17 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                         🌟 +{row.bonusPoints} bonus
                       </span>
                     )}
+                    {row.tieBreakReason === 'h2h' && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-queens-lavender bg-queens-lavenderSoft px-2 py-0.5 text-[10px] font-bold text-queens-lavenderDeep"
+                        title={tr(
+                          'Posizione davanti a pari punti grazie agli scontri diretti giornalieri',
+                          'Ranked ahead on equal points via daily head-to-head tiebreaker'
+                        )}
+                      >
+                        ⚔️ {tr('Scontri diretti', 'Head-to-head')}
+                      </span>
+                    )}
                   </div>
                   {activeGame && (
                     <p className="text-[11px] text-queens-muted">

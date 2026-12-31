@@ -2176,18 +2176,112 @@ BEGIN
           ),
           0
         )
-      )::integer AS pts
+      )::integer AS pts,
+      COALESCE(
+        (
+          SELECT SUM(GREATEST(s.wins, 0))
+          FROM public.scores s
+          JOIN public.games g ON g.id = s.game_id
+          WHERE s.group_id = p_group_id
+            AND s.season_number = cs.season_number
+            AND s.user_id = p.user_id
+        ),
+        0
+      )::integer AS wins,
+      COALESCE(
+        (
+          SELECT SUM(GREATEST(s.seconds, 0))
+          FROM public.scores s
+          JOIN public.games g ON g.id = s.game_id
+          WHERE s.group_id = p_group_id
+            AND s.season_number = cs.season_number
+            AND s.user_id = p.user_id
+        ),
+        0
+      )::integer AS seconds,
+      COALESCE(
+        (
+          SELECT SUM(GREATEST(s.thirds, 0))
+          FROM public.scores s
+          JOIN public.games g ON g.id = s.game_id
+          WHERE s.group_id = p_group_id
+            AND s.season_number = cs.season_number
+            AND s.user_id = p.user_id
+        ),
+        0
+      )::integer AS thirds
     FROM completed_seasons cs
     CROSS JOIN playable p
   ),
-  overall_ranked AS (
+  daily_game_deltas AS (
+    SELECT
+      ds.season_number,
+      ds.game_id,
+      ds.user_id,
+      ds.puzzle_day,
+      GREATEST(
+        0,
+        ds.points - COALESCE(
+          LAG(ds.points) OVER (
+            PARTITION BY ds.season_number, ds.game_id, ds.user_id
+            ORDER BY ds.puzzle_day ASC
+          ),
+          0
+        )
+      )::integer AS delta
+    FROM public.daily_score_snapshots ds
+    JOIN completed_seasons cs ON cs.season_number = ds.season_number
+    WHERE ds.group_id = p_group_id
+  ),
+  daily_overall_gains AS (
     SELECT
       season_number,
       user_id,
-      pts,
-      DENSE_RANK() OVER (PARTITION BY season_number ORDER BY pts DESC)::integer AS place
-    FROM overall_totals
-    WHERE pts > 0
+      puzzle_day,
+      SUM(delta)::integer AS gain
+    FROM (
+      SELECT season_number, user_id, puzzle_day, delta FROM daily_game_deltas
+      UNION ALL
+      SELECT b.season_number, b.user_id, b.day_date AS puzzle_day, GREATEST(b.points, 0)::integer AS delta
+      FROM public.daily_sweep_bonuses b
+      JOIN completed_seasons cs ON cs.season_number = b.season_number
+      WHERE b.group_id = p_group_id
+    ) combined
+    GROUP BY season_number, user_id, puzzle_day
+  ),
+  overall_h2h AS (
+    SELECT
+      a.season_number,
+      a.user_id,
+      COUNT(*)::integer AS h2h_wins
+    FROM overall_totals a
+    JOIN overall_totals b
+      ON b.season_number = a.season_number
+     AND b.pts = a.pts
+     AND b.user_id <> a.user_id
+    JOIN daily_overall_gains ga
+      ON ga.season_number = a.season_number
+     AND ga.user_id = a.user_id
+    LEFT JOIN daily_overall_gains gb
+      ON gb.season_number = b.season_number
+     AND gb.user_id = b.user_id
+     AND gb.puzzle_day = ga.puzzle_day
+    WHERE a.pts > 0 AND ga.gain > COALESCE(gb.gain, 0)
+    GROUP BY a.season_number, a.user_id
+  ),
+  overall_ranked AS (
+    SELECT
+      ot.season_number,
+      ot.user_id,
+      ot.pts,
+      DENSE_RANK() OVER (
+        PARTITION BY ot.season_number
+        ORDER BY ot.pts DESC, COALESCE(oh.h2h_wins, 0) DESC, ot.wins DESC, ot.seconds DESC, ot.thirds DESC
+      )::integer AS place
+    FROM overall_totals ot
+    LEFT JOIN overall_h2h oh
+      ON oh.season_number = ot.season_number AND oh.user_id = ot.user_id
+    WHERE ot.pts > 0
   ),
   overall_medals AS (
     SELECT
@@ -2256,7 +2350,10 @@ BEGIN
       g.name AS game_name,
       g.sort_order,
       p.user_id,
-      s.points::integer AS pts
+      s.points::integer AS pts,
+      GREATEST(s.wins, 0)::integer AS wins,
+      GREATEST(s.seconds, 0)::integer AS seconds,
+      GREATEST(s.thirds, 0)::integer AS thirds
     FROM completed_seasons cs
     CROSS JOIN public.games g
     JOIN public.scores s
@@ -2266,17 +2363,48 @@ BEGIN
     JOIN playable p ON p.user_id = s.user_id
     WHERE s.points > 0
   ),
+  game_h2h AS (
+    SELECT
+      a.season_number,
+      a.game_id,
+      a.user_id,
+      COUNT(*)::integer AS h2h_wins
+    FROM game_totals a
+    JOIN game_totals b
+      ON b.season_number = a.season_number
+     AND b.game_id = a.game_id
+     AND b.pts = a.pts
+     AND b.user_id <> a.user_id
+    JOIN daily_game_deltas ga
+      ON ga.season_number = a.season_number
+     AND ga.game_id = a.game_id
+     AND ga.user_id = a.user_id
+    LEFT JOIN daily_game_deltas gb
+      ON gb.season_number = b.season_number
+     AND gb.game_id = b.game_id
+     AND gb.user_id = b.user_id
+     AND gb.puzzle_day = ga.puzzle_day
+    WHERE ga.delta > COALESCE(gb.delta, 0)
+    GROUP BY a.season_number, a.game_id, a.user_id
+  ),
   game_ranked AS (
     SELECT
-      season_number,
-      game_id,
-      game_slug,
-      game_name,
-      sort_order,
-      user_id,
-      pts,
-      DENSE_RANK() OVER (PARTITION BY season_number, game_id ORDER BY pts DESC)::integer AS place
-    FROM game_totals
+      gt.season_number,
+      gt.game_id,
+      gt.game_slug,
+      gt.game_name,
+      gt.sort_order,
+      gt.user_id,
+      gt.pts,
+      DENSE_RANK() OVER (
+        PARTITION BY gt.season_number, gt.game_id
+        ORDER BY gt.pts DESC, COALESCE(gh.h2h_wins, 0) DESC, gt.wins DESC, gt.seconds DESC, gt.thirds DESC
+      )::integer AS place
+    FROM game_totals gt
+    LEFT JOIN game_h2h gh
+      ON gh.season_number = gt.season_number
+     AND gh.game_id = gt.game_id
+     AND gh.user_id = gt.user_id
   ),
   game_medals AS (
     SELECT

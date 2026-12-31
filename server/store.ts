@@ -8,6 +8,7 @@ import {
   getDisplayName,
 } from '../src/lib/constants';
 import {
+  computeLeaderboard,
   DAILY_SWEEP_BONUS_POINTS,
   formatDurationSeconds,
   getPointsForPlace,
@@ -1384,38 +1385,62 @@ export class LocalJsonStore {
       const seasonBonuses = this.db.dailySweepBonuses.filter(
         (b) => b.groupId === group.id && b.seasonNumber === sNum
       );
-
-      // 1) Podio Classifica Generale (1°, 2°, 3° con parimerito denso e punti > 0)
-      const totalByUser = new Map<string, number>();
-      for (const uid of playableUserIds) {
-        let sum = 0;
-        for (const sc of seasonScores) {
-          if (sc.userId === uid) sum += Math.max(0, sc.points);
-        }
-        for (const b of seasonBonuses) {
-          if (b.userId === uid) sum += Math.max(0, b.points);
-        }
-        if (sum > 0) {
-          totalByUser.set(uid, sum);
+      const seasonSnapshots = this.db.dailyScoreSnapshots
+        .filter((s) => s.groupId === group.id && s.seasonNumber === sNum)
+        .map((s) => ({
+          gameId: s.gameId,
+          userId: s.userId,
+          puzzleDay: s.puzzleDay,
+          points: s.points,
+        }));
+      const seasonBonusDates = seasonBonuses.map((b) => ({
+        userId: b.userId,
+        puzzleDay: b.dayKey,
+        points: b.points,
+      }));
+      const bonusByUserMap = new Map<string, BonusScoreEntry>();
+      for (const b of seasonBonuses) {
+        const prev = bonusByUserMap.get(b.userId);
+        if (prev) {
+          prev.sweepsCount += 1;
+          prev.bonusPoints += b.points;
+        } else {
+          bonusByUserMap.set(b.userId, {
+            groupId: group.id,
+            seasonNumber: sNum,
+            userId: b.userId,
+            sweepsCount: 1,
+            bonusPoints: b.points,
+          });
         }
       }
+      const playableUsers = playableUserIds
+        .map((id) => this.db.users.find((u) => u.id === id))
+        .filter((u): u is StoredUser => Boolean(u))
+        .map((u) => this.toPublicUser(u));
 
-      if (totalByUser.size > 0) {
-        const distinctTotals = Array.from(new Set(totalByUser.values())).sort(
-          (a, b) => b - a
-        );
-        for (const uid of playableUserIds) {
-          const pts = totalByUser.get(uid);
-          if (!pts) continue;
-          const place = distinctTotals.indexOf(pts) + 1;
-          if (place === 1 || place === 2 || place === 3) {
-            result[uid].push({
-              kind: 'overall',
-              place,
-              seasonNumber: sNum,
-              points: pts,
-            });
-          }
+      // 1) Podio Classifica Generale (1°, 2°, 3° con spareggio automatico tramite scontri diretti)
+      const overallBoard = computeLeaderboard({
+        members: playableUsers,
+        games: sortedGames,
+        scores: seasonScores,
+        bonusScores: Array.from(bonusByUserMap.values()),
+        dailySnapshots: seasonSnapshots,
+        dailyBonusDates: seasonBonusDates,
+        activeView: 'overall',
+      });
+
+      for (const row of overallBoard) {
+        if (
+          row.points > 0 &&
+          (row.rank === 1 || row.rank === 2 || row.rank === 3)
+        ) {
+          result[row.user.id].push({
+            kind: 'overall',
+            place: row.rank,
+            seasonNumber: sNum,
+            points: row.points,
+          });
         }
       }
 
@@ -1441,33 +1466,26 @@ export class LocalJsonStore {
         }
       }
 
-      // 2) Vincitori (1° posto con punti > 0) delle classifiche dei singoli giochi
+      // 2) Vincitori (1° posto con punti > 0) delle classifiche dei singoli giochi (con spareggio scontri diretti)
       for (const game of sortedGames) {
-        let maxGamePts = 0;
-        const gamePtsByUser = new Map<string, number>();
-        for (const uid of playableUserIds) {
-          const sc = seasonScores.find(
-            (s) => s.gameId === game.id && s.userId === uid
-          );
-          const pts = sc ? Math.max(0, sc.points) : 0;
-          if (pts > 0) {
-            gamePtsByUser.set(uid, pts);
-            if (pts > maxGamePts) maxGamePts = pts;
-          }
-        }
-        if (maxGamePts > 0) {
-          for (const uid of playableUserIds) {
-            if (gamePtsByUser.get(uid) === maxGamePts) {
-              result[uid].push({
-                kind: 'game',
-                place: 1,
-                seasonNumber: sNum,
-                points: maxGamePts,
-                gameId: game.id,
-                gameSlug: game.slug,
-                gameName: game.name,
-              });
-            }
+        const gameBoard = computeLeaderboard({
+          members: playableUsers,
+          games: sortedGames,
+          scores: seasonScores,
+          dailySnapshots: seasonSnapshots,
+          activeView: game.id,
+        });
+        for (const row of gameBoard) {
+          if (row.points > 0 && row.rank === 1) {
+            result[row.user.id].push({
+              kind: 'game',
+              place: 1,
+              seasonNumber: sNum,
+              points: row.points,
+              gameId: game.id,
+              gameSlug: game.slug,
+              gameName: game.name,
+            });
           }
         }
       }

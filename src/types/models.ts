@@ -209,6 +209,8 @@ export interface LeaderboardRow {
   thirds: number;
   rank: number;
   barWidthPercent: number;
+  /** Valorizzato se la posizione rispetto a un altro giocatore a pari punti è decisa dagli scontri diretti */
+  tieBreakReason?: 'h2h' | 'podiums';
 }
 
 export type PodiumPlace = 1 | 2 | 3;
