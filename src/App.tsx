@@ -524,6 +524,15 @@ function AppInner() {
           `Season ${nextSeason.number - 1} ended! Season ${nextSeason.number} has begun.`
         )
       );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr(
+              'Impossibile terminare la stagione. Riprova.',
+              'Unable to end the season. Please try again.'
+            )
+      );
     } finally {
       setEndingSeason(false);
     }

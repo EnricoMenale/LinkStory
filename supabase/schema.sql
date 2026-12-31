@@ -1211,7 +1211,7 @@ BEGIN
   VALUES (v_curr + 1, 'active', NOW())
   RETURNING * INTO v_next;
 
-  DELETE FROM public.group_score_grants;
+  DELETE FROM public.group_score_grants WHERE TRUE;
 
   RETURN jsonb_build_object(
     'number', v_next.number,
