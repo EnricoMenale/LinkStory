@@ -12,7 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { REACTION_EMOJIS } from '../lib/constants';
+import { getPuzzleDayKey } from '../lib/analytics';
 import { usePreferences } from '../lib/preferences';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import {
   formatDurationSeconds,
   formatPodiumSummary,
@@ -39,6 +41,8 @@ interface LeaderboardListProps {
   activeGame: Game | null; // null = Classifica Generale
   currentUser: User;
   groupAdminIds?: string[];
+  reigningChampionIds?: Set<string>;
+  reigningSeasonNumber?: number;
   seasonNumber?: number;
   isPastSeason?: boolean;
   canEditScores: boolean;
@@ -59,6 +63,8 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
   activeGame,
   currentUser,
   groupAdminIds,
+  reigningChampionIds,
+  reigningSeasonNumber,
   seasonNumber = 1,
   isPastSeason = false,
   canEditScores,
@@ -125,6 +131,65 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
     }
     return map;
   }, [activeGame, timeEntries]);
+
+  // Dalla Stagione 2 in poi: tempo giornaliero (singolo gioco) o media tempi giornaliera (classifica generale)
+  // da mostrare accanto al badge "Admin gruppo" nella riga del giocatore.
+  // Usa la giornata odierna se ha già tempi registrati, altrimenti l'ultima giornata cronometrata della stagione.
+  const { dailyTimeBadgeByUser, dailyBadgeIsToday } = useMemo(() => {
+    const map = new Map<string, number>();
+    if (seasonNumber < 2 || timeEntries.length === 0) {
+      return { dailyTimeBadgeByUser: map, dailyBadgeIsToday: true };
+    }
+
+    const relevantEntries = activeGame
+      ? timeEntries.filter(
+          (t) => t.gameId === activeGame.id && t.timeSeconds > 0
+        )
+      : timeEntries.filter((t) => t.timeSeconds > 0);
+
+    if (relevantEntries.length === 0) {
+      return { dailyTimeBadgeByUser: map, dailyBadgeIsToday: true };
+    }
+
+    const todayKey = getPuzzleDayKey();
+    const hasToday =
+      !isPastSeason && relevantEntries.some((t) => t.puzzleDay === todayKey);
+    const targetDay = hasToday
+      ? todayKey
+      : relevantEntries.reduce(
+          (max, t) => (t.puzzleDay > max ? t.puzzleDay : max),
+          ''
+        );
+
+    if (!targetDay) {
+      return { dailyTimeBadgeByUser: map, dailyBadgeIsToday: hasToday };
+    }
+
+    if (activeGame) {
+      for (const t of relevantEntries) {
+        if (t.puzzleDay === targetDay) {
+          map.set(t.userId, t.timeSeconds);
+        }
+      }
+    } else {
+      const grouped = new Map<string, number[]>();
+      for (const t of relevantEntries) {
+        if (t.puzzleDay === targetDay) {
+          const arr = grouped.get(t.userId) ?? [];
+          arr.push(t.timeSeconds);
+          grouped.set(t.userId, arr);
+        }
+      }
+      for (const [uid, arr] of grouped.entries()) {
+        map.set(
+          uid,
+          Math.round(arr.reduce((a, b) => a + b, 0) / arr.length)
+        );
+      }
+    }
+
+    return { dailyTimeBadgeByUser: map, dailyBadgeIsToday: hasToday };
+  }, [seasonNumber, isPastSeason, activeGame, timeEntries]);
 
   const resolvedPreview = useMemo(() => {
     if (!activeGame) return new Map<string, { effectiveRank: number; pointsAwarded: number }>();
@@ -661,6 +726,12 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                     <span className="truncate text-sm font-bold text-queens-ink">
                       {row.fullName}
                     </span>
+                    {reigningChampionIds?.has(row.user.id) && (
+                      <ReigningChampionStar
+                        seasonNumber={reigningSeasonNumber}
+                        interactive
+                      />
+                    )}
                     {row.user.id === currentUser.id && (
                       <span className="rounded-full bg-queens-skySoft px-2 py-0.5 text-[10px] font-bold text-queens-skyDeep">
                         {tr('Tu', 'You')}
@@ -675,6 +746,62 @@ export const LeaderboardList: React.FC<LeaderboardListProps> = ({
                         {tr('Admin gruppo', 'Group admin')}
                       </span>
                     )}
+                    {seasonNumber >= 2 &&
+                      dailyTimeBadgeByUser.has(row.user.id) && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full border border-queens-sky/70 bg-queens-skySoft/80 px-2 py-0.5 text-[10px] font-bold text-queens-skyDeep"
+                          title={
+                            activeGame
+                              ? tr(
+                                  `Tempo giornaliero su ${activeGame.name}`,
+                                  `Daily time on ${activeGame.name}`
+                                )
+                              : tr(
+                                  'Media dei tempi giornaliera sui giochi di oggi',
+                                  "Today's average completion time across games"
+                                )
+                          }
+                        >
+                          <Timer className="h-2.5 w-2.5 shrink-0" />
+                          <span>
+                            {activeGame
+                              ? dailyBadgeIsToday
+                                ? tr(
+                                    `Oggi: ${formatDurationSeconds(
+                                      dailyTimeBadgeByUser.get(row.user.id)!
+                                    )}`,
+                                    `Today: ${formatDurationSeconds(
+                                      dailyTimeBadgeByUser.get(row.user.id)!
+                                    )}`
+                                  )
+                                : tr(
+                                    `Tempo: ${formatDurationSeconds(
+                                      dailyTimeBadgeByUser.get(row.user.id)!
+                                    )}`,
+                                    `Time: ${formatDurationSeconds(
+                                      dailyTimeBadgeByUser.get(row.user.id)!
+                                    )}`
+                                  )
+                              : dailyBadgeIsToday
+                              ? tr(
+                                  `Media oggi: ${formatDurationSeconds(
+                                    dailyTimeBadgeByUser.get(row.user.id)!
+                                  )}`,
+                                  `Today avg: ${formatDurationSeconds(
+                                    dailyTimeBadgeByUser.get(row.user.id)!
+                                  )}`
+                                )
+                              : tr(
+                                  `Media giorno: ${formatDurationSeconds(
+                                    dailyTimeBadgeByUser.get(row.user.id)!
+                                  )}`,
+                                  `Day avg: ${formatDurationSeconds(
+                                    dailyTimeBadgeByUser.get(row.user.id)!
+                                  )}`
+                                )}
+                          </span>
+                        </span>
+                      )}
                     {row.bonusPoints > 0 && (
                       <span
                         className="inline-flex items-center gap-1 rounded-full border border-queens-sage bg-queens-sageSoft px-2 py-0.5 text-[10px] font-bold text-queens-sageDeep"

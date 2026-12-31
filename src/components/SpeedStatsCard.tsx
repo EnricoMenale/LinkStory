@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Gauge, Timer, Zap } from 'lucide-react';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import { SpeedCartesianChart } from './SpeedCartesianChart';
 import {
   computeSpeedStats,
@@ -15,6 +16,8 @@ interface SpeedStatsCardProps {
   timeEntries: GameTimeEntry[];
   activeGame: Game | null;
   seasonNumber: number;
+  reigningChampionIds?: Set<string>;
+  reigningSeasonNumber?: number;
 }
 
 export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
@@ -23,6 +26,8 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
   timeEntries,
   activeGame,
   seasonNumber,
+  reigningChampionIds,
+  reigningSeasonNumber,
 }) => {
   const { lang, tr } = usePreferences();
 
@@ -163,8 +168,14 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-queens-border bg-white text-[11px] font-extrabold text-queens-ink">
                       {idx + 1}
                     </span>
-                    <span className="truncate font-bold text-queens-ink">
-                      {ps.fullName}
+                    <span className="inline-flex items-center gap-1 truncate font-bold text-queens-ink">
+                      <span className="truncate">{ps.fullName}</span>
+                      {reigningChampionIds?.has(ps.user.id) && (
+                        <ReigningChampionStar
+                          seasonNumber={reigningSeasonNumber}
+                          className="h-3 w-3"
+                        />
+                      )}
                     </span>
                     <span className="text-[10px] font-semibold text-queens-muted">
                       ({ps.count}{' '}
@@ -291,8 +302,14 @@ export const SpeedStatsCard: React.FC<SpeedStatsCardProps> = ({
                       {idx + 1}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate font-bold text-queens-ink">
-                        {p.fullName}
+                      <p className="inline-flex items-center gap-1 truncate font-bold text-queens-ink">
+                        <span className="truncate">{p.fullName}</span>
+                        {reigningChampionIds?.has(p.user.id) && (
+                          <ReigningChampionStar
+                            seasonNumber={reigningSeasonNumber}
+                            className="h-3 w-3"
+                          />
+                        )}
                       </p>
                       <p className="text-[10px] text-queens-muted">
                         {tr(

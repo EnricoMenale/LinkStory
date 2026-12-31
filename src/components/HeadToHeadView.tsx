@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Sparkles, Swords } from 'lucide-react';
 import { PlayerRadarChart } from './PlayerRadarChart';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import { getDisplayName } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
 import {
@@ -16,12 +17,16 @@ interface HeadToHeadViewProps {
   currentUser: User;
   timelineParams: BuildTimelineParams;
   daysFirstOverall: Record<string, number>;
+  reigningChampionIds?: Set<string>;
+  reigningSeasonNumber?: number;
 }
 
 export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
   currentUser,
   timelineParams,
   daysFirstOverall,
+  reigningChampionIds,
+  reigningSeasonNumber,
 }) => {
   const { lang, tr } = usePreferences();
   const playable = useMemo(
@@ -182,8 +187,11 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             <span>{tr('Archetipo', 'Archetype')}</span>
           </div>
-          <p className="mt-1 text-sm font-extrabold text-queens-ink">
-            {comparison.nameA}
+          <p className="mt-1 inline-flex items-center gap-1 text-sm font-extrabold text-queens-ink">
+            <span>{comparison.nameA}</span>
+            {reigningChampionIds?.has(userA.id) && (
+              <ReigningChampionStar seasonNumber={reigningSeasonNumber} />
+            )}
           </p>
           <span className="mt-1 inline-block rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
             {lang === 'en'
@@ -209,8 +217,11 @@ export const HeadToHeadView: React.FC<HeadToHeadViewProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             <span>{tr('Archetipo', 'Archetype')}</span>
           </div>
-          <p className="mt-1 text-sm font-extrabold text-queens-ink">
-            {comparison.nameB}
+          <p className="mt-1 inline-flex items-center gap-1 text-sm font-extrabold text-queens-ink">
+            <span>{comparison.nameB}</span>
+            {reigningChampionIds?.has(userB.id) && (
+              <ReigningChampionStar seasonNumber={reigningSeasonNumber} />
+            )}
           </p>
           <span className="mt-1 inline-block rounded-full bg-amber-500 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
             {lang === 'en'

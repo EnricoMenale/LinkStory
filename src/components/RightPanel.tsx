@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import { isGroupAdminUser } from '../lib/constants';
 import { localizeSystemChatMessage, usePreferences } from '../lib/preferences';
 import { getPlayableMembers } from '../lib/scoring';
@@ -82,6 +83,7 @@ interface RightPanelProps {
   seasons?: Season[];
   selectedSeason?: number;
   currentSeasonNumber?: number;
+  reigningChampionIds?: Set<string>;
   isPastSeason?: boolean;
   messages: ChatMessage[];
   scoreGrants: ScoreEditGrant[];
@@ -139,6 +141,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   seasons = [],
   selectedSeason = 1,
   currentSeasonNumber = 1,
+  reigningChampionIds,
   isPastSeason = false,
   messages,
   scoreGrants,
@@ -1001,6 +1004,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <span className="inline-flex items-center gap-1 font-bold text-queens-lavenderDeep">
                         <KeyRound className="h-3 w-3" />
                         <span>{authorHandle}</span>
+                        {reigningChampionIds?.has(msg.userId) && (
+                          <ReigningChampionStar
+                            seasonNumber={currentSeasonNumber - 1}
+                            className="h-3 w-3"
+                          />
+                        )}
                       </span>
                       <div className="flex items-center gap-1 text-queens-muted">
                         <span>{formatTime(msg.createdAt, locale)}</span>
@@ -1129,8 +1138,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     }`}
                   >
                     <div className="mb-0.5 flex items-center justify-between gap-2.5 text-[10px]">
-                      <span className="font-bold text-queens-skyDeep">
-                        {authorHandle}
+                      <span className="inline-flex items-center gap-1 font-bold text-queens-skyDeep">
+                        <span>{authorHandle}</span>
+                        {reigningChampionIds?.has(msg.userId) && (
+                          <ReigningChampionStar
+                            seasonNumber={currentSeasonNumber - 1}
+                            className="h-3 w-3"
+                          />
+                        )}
                       </span>
                       <div className="flex items-center gap-1 text-queens-muted">
                         <span>

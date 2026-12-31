@@ -1,5 +1,6 @@
 import React from 'react';
 import { Crown } from 'lucide-react';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import { usePreferences } from '../lib/preferences';
 import { formatPointsLabel } from '../lib/scoring';
 import type { LeaderboardRow } from '../types/models';
@@ -7,6 +8,8 @@ import type { LeaderboardRow } from '../types/models';
 interface PodiumProps {
   rows: LeaderboardRow[];
   accentColor?: string;
+  reigningChampionIds?: Set<string>;
+  reigningSeasonNumber?: number;
 }
 
 interface PodiumSlot {
@@ -21,7 +24,11 @@ interface PodiumSlot {
   badgeClass: string;
 }
 
-export const Podium: React.FC<PodiumProps> = ({ rows }) => {
+export const Podium: React.FC<PodiumProps> = ({
+  rows,
+  reigningChampionIds,
+  reigningSeasonNumber,
+}) => {
   const { tr } = usePreferences();
 
   if (rows.length === 0) {
@@ -126,10 +133,16 @@ export const Podium: React.FC<PodiumProps> = ({ rows }) => {
                 {slot.players.map((p) => (
                   <p
                     key={p.user.id}
-                    className="truncate text-xs sm:text-sm font-bold text-queens-ink"
+                    className="flex items-center justify-center gap-1 text-xs sm:text-sm font-bold text-queens-ink"
                     title={p.fullName}
                   >
-                    {p.fullName}
+                    <span className="truncate">{p.fullName}</span>
+                    {reigningChampionIds?.has(p.user.id) && (
+                      <ReigningChampionStar
+                        seasonNumber={reigningSeasonNumber}
+                        interactive
+                      />
+                    )}
                   </p>
                 ))}
                 <p className="pt-0.5 text-[11px] text-queens-muted">

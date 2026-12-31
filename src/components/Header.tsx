@@ -2,6 +2,7 @@ import React from 'react';
 import { Crown, Flag, LogOut, Mail, Pencil, Plus, ShieldCheck, Users } from 'lucide-react';
 import { LinkStoryLogo } from './LinkStoryLogo';
 import { PreferenceToggles } from './PreferenceToggles';
+import { ReigningChampionStar } from './ReigningChampionStar';
 import { SeasonSelector } from './SeasonSelector';
 import { getDisplayName, isGroupAdminUser } from '../lib/constants';
 import { usePreferences } from '../lib/preferences';
@@ -14,6 +15,7 @@ interface HeaderProps {
   seasons: Season[];
   selectedSeason: number;
   currentSeasonNumber: number;
+  isCurrentUserReigningChampion?: boolean;
   pendingInvitationsCount: number;
   onSelectSeason: (seasonNumber: number) => void;
   onEndSeasonClick: () => void;
@@ -31,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   seasons,
   selectedSeason,
   currentSeasonNumber,
+  isCurrentUserReigningChampion = false,
   pendingInvitationsCount,
   onSelectSeason,
   onEndSeasonClick,
@@ -180,6 +183,9 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="max-w-[110px] sm:max-w-[150px] truncate">
                   {getDisplayName(currentUser)}
                 </span>
+                {isCurrentUserReigningChampion && (
+                  <ReigningChampionStar seasonNumber={currentSeasonNumber - 1} />
+                )}
                 <Pencil className="h-3 w-3 shrink-0 text-queens-muted" />
               </button>
             )}

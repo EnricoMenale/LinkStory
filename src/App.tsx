@@ -953,6 +953,26 @@ function AppInner() {
     [currentUser, activeGroup]
   );
 
+  // Campione/i in carica: vincitore/i del 1° posto Classifica Generale della stagione precedente
+  const reigningSeasonNumber = currentSeasonNumber > 1 ? currentSeasonNumber - 1 : 0;
+  const reigningChampionIds = useMemo(() => {
+    const set = new Set<string>();
+    if (reigningSeasonNumber < 1 || !snapshot?.playerMedals) return set;
+    for (const [uid, medals] of Object.entries(snapshot.playerMedals)) {
+      if (
+        medals.some(
+          (m) =>
+            m.kind === 'overall' &&
+            m.place === 1 &&
+            m.seasonNumber === reigningSeasonNumber
+        )
+      ) {
+        set.add(uid);
+      }
+    }
+    return set;
+  }, [reigningSeasonNumber, snapshot?.playerMedals]);
+
   const myActiveScoreGrant = useMemo(() => {
     if (!currentUser || !activeGroup || !snapshot?.scoreGrants || isPastSeason) {
       return null;
@@ -1229,6 +1249,7 @@ function AppInner() {
           seasons={seasons}
           selectedSeason={selectedSeason}
           currentSeasonNumber={currentSeasonNumber}
+          isCurrentUserReigningChampion={reigningChampionIds.has(currentUser.id)}
           pendingInvitationsCount={myInvitations.length}
           onSelectSeason={setSelectedSeason}
           onEndSeasonClick={handleEndSeasonClick}
@@ -1968,6 +1989,8 @@ function AppInner() {
                         daysFirstOverall={
                           snapshot?.daysFirstByScope?.overall ?? {}
                         }
+                        reigningChampionIds={reigningChampionIds}
+                        reigningSeasonNumber={reigningSeasonNumber}
                       />
                     ) : (
                       <>
@@ -1981,6 +2004,8 @@ function AppInner() {
                         <Podium
                           rows={leaderboardRows}
                           accentColor={activeGame?.accentColor}
+                          reigningChampionIds={reigningChampionIds}
+                          reigningSeasonNumber={reigningSeasonNumber}
                         />
 
                         {activeView === 'overall' && (
@@ -1997,6 +2022,8 @@ function AppInner() {
                           activeGame={activeGame}
                           currentUser={currentUser}
                           groupAdminIds={activeGroup.adminIds}
+                          reigningChampionIds={reigningChampionIds}
+                          reigningSeasonNumber={reigningSeasonNumber}
                           seasonNumber={selectedSeason}
                           isPastSeason={isPastSeason}
                           canEditScores={canEditActiveGroupScores}
@@ -2022,6 +2049,8 @@ function AppInner() {
                           timeEntries={snapshot?.timeEntries ?? []}
                           activeGame={activeGame}
                           seasonNumber={selectedSeason}
+                          reigningChampionIds={reigningChampionIds}
+                          reigningSeasonNumber={reigningSeasonNumber}
                         />
                       </>
                     )}
@@ -2063,6 +2092,7 @@ function AppInner() {
                 seasons={seasons}
                 selectedSeason={selectedSeason}
                 currentSeasonNumber={currentSeasonNumber}
+                reigningChampionIds={reigningChampionIds}
                 isPastSeason={isPastSeason}
                 messages={snapshot?.messages ?? []}
                 scoreGrants={snapshot?.scoreGrants ?? []}
